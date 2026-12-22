@@ -20,6 +20,7 @@ type hookEvent struct {
 	TranscriptPath string          `json:"transcript_path"`
 	PermissionMode string          `json:"permission_mode"` // default, plan, acceptEdits, bypassPermissions
 	Agent          string          `json:"agent"`           // "" (Claude Code), "opencode", "pi"
+	AgentID        string          `json:"agent_id"`        // set when the event comes from inside a subagent
 	ReceivedAt     time.Time       `json:"-"`
 	PaneTarget     string          `json:"-"`
 }
@@ -116,6 +117,14 @@ func (s *hookStore) processEvent(event hookEvent) {
 		return state.Status == "working" && time.Since(state.LastWorkingAt) < 8*time.Second
 	}
 
+	// A background subagent keeps running after the turn ends. Its tool calls,
+	// and its SubagentStop, must not make a session waiting for the user look
+	// busy again.
+	if state.Status == "idle" && (event.EventName == "SubagentStop" || (event.AgentID != "" &&
+		(event.EventName == "PreToolUse" || event.EventName == "PostToolUse" || event.EventName == "PostToolUseFailure"))) {
+		return
+	}
+
 	switch event.EventName {
 	case "UserPromptSubmit": // sent by the OpenCode and Pi plugins
 		state.Status = "working"
@@ -154,11 +163,10 @@ func (s *hookStore) processEvent(event hookEvent) {
 		state.Activity = formatActivity(event.ToolName, event.ToolInput)
 
 	case "Stop":
-		if !recentlyWorking() {
-			state.Status = "idle"
-			state.Activity = ""
-			state.ToolName = ""
-		}
+		// The turn is over, however recently the last tool ran.
+		state.Status = "idle"
+		state.Activity = ""
+		state.ToolName = ""
 
 	case "Notification":
 		var notif map[string]interface{}

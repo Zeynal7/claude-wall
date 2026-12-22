@@ -91,12 +91,12 @@ func TestOrderedAgentStopIsFinal(t *testing.T) {
 		}
 	}
 
-	// Claude Code keeps the guard: a Stop right after a tool stays working.
+	// Claude Code's Stop ends the turn too, however recently the last tool ran.
 	s := newHookStore()
 	s.processEvent(hookEvent{SessionID: "c1", EventName: "PreToolUse", ToolName: "Bash", PaneTarget: "S:1.2"})
 	s.processEvent(hookEvent{SessionID: "c1", EventName: "Stop", PaneTarget: "S:1.2"})
-	if got := s.getStateForPane("S:1.2", "").Status; got != "working" {
-		t.Errorf("claude: status right after tool + Stop = %q, want working", got)
+	if got := s.getStateForPane("S:1.2", "").Status; got != "idle" {
+		t.Errorf("claude: status right after tool + Stop = %q, want idle", got)
 	}
 }
 
