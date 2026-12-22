@@ -57,8 +57,13 @@
   pre { margin:0; font-family:inherit; white-space:pre-wrap; word-break:break-word; font-size:var(--fs,12.5px); line-height:1.35; }
   /* mobile: don't wrap wide TUI lines into 4-5 rows — keep one line, fit the
      font to the pane width, allow horizontal scroll once at the min size. */
-  .mobile #term { overflow-x:auto; }
+  .mobile #term { overflow-x:auto; padding:8px 6px; }
   .mobile pre { white-space:pre; word-break:normal; }
+  /* mobile: a pane shorter than the phone (a split, or 190 columns fitted to a
+     small font) sits at the bottom, against the keys, like the prompt does. */
+  .mobile #term { display:flex; flex-direction:column; }
+  .mobile #term > pre { flex:0 0 auto; }
+  .mobile #history { margin-top:auto; }
   #history { opacity:.72; }
   .hrule { display:block; border-top:1px solid #2a2e3a; margin:3px 0; }
   #term::-webkit-scrollbar { width:9px; } #term::-webkit-scrollbar-thumb { background:#2f3340; border-radius:5px; }
@@ -209,8 +214,9 @@
   const setStatus = (s) => { dot.className = s || 'connecting'; };
 
   // mobile: fit the monospace font so the widest line fits the pane width
-  // (avoids wide TUI lines wrapping to 4-5 rows). Floor at 7px → horizontal scroll.
-  const BASE_FS = 12.5, MIN_FS = 9;
+  // (avoids wide TUI lines wrapping to 4-5 rows). Below the floor → horizontal scroll.
+  const BASE_FS = 12.5, MIN_FS = 7.5;
+  const padX = () => parseFloat(getComputedStyle(term).paddingLeft) || 0;
   let fitPending = false;
   function fitFont() {
     if (!MOBILE) return;
@@ -218,14 +224,14 @@
     livePre.style.minWidth = '';                        // measure the text itself
     document.documentElement.style.setProperty('--fs', BASE_FS + 'px');
     const natural = Math.max(historyPre.scrollWidth, livePre.scrollWidth, 1);
-    const avail = term.clientWidth - 20; // minus padding
+    const avail = term.clientWidth - 2 * padX();
     let f = BASE_FS;
     if (natural > avail) f = Math.max(MIN_FS, BASE_FS * avail / natural);
     document.documentElement.style.setProperty('--fs', f.toFixed(1) + 'px');
     // Wider than the screen: span the pane's full width (its rules are blocks,
     // not text), so while typing the view can slide ahead of the caret instead
     // of a column per key (followCaret).
-    if (paneCols && natural * f / BASE_FS > avail + 1) livePre.style.minWidth = paneCols + 'ch';
+    if (paneCols && natural * f / BASE_FS > avail + 1) livePre.style.minWidth = Math.ceil(paneCols * colPx()) + 'px';
     term.scrollLeft = sl;                               // the measuring above may have clamped it
   }
   // mobile: the capture is the desktop pane's full height, so a fresh Claude
@@ -295,6 +301,9 @@
       ws.send(JSON.stringify({ type: 'typing' }));
     }
   }
+  // The web font can load after the first measure, and its glyphs differ in
+  // width from the fallback's, so measure again once fonts finish loading.
+  if (document.fonts) document.fonts.addEventListener('loadingdone', () => { cwFs = ''; scheduleFit(); });
   function charWidth() {
     const fs = getComputedStyle(livePre).fontSize;
     if (fs !== cwFs) {
@@ -308,21 +317,54 @@
     }
     return cwPx;
   }
+  // Where a column really is on screen. Some phone browsers draw the pane in a
+  // proportional font whatever the CSS asks, so column x is not x character
+  // widths in: measure the cursor row's own text up to the cursor instead.
+  const measureCtx = document.createElement('canvas').getContext('2d');
+  function textPx(str) {
+    const cs = getComputedStyle(livePre);
+    measureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return measureCtx.measureText(str).width;
+  }
+  function colsOf(cp) {
+    if ((cp >= 0x300 && cp <= 0x36f) || (cp >= 0x200b && cp <= 0x200f) || cp === 0xfe0f) return 0;
+    if (cp >= 0x1100 && (cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+        (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) ||
+        (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f300 && cp <= 0x1faff) || (cp >= 0x20000 && cp <= 0x3fffd))) return 2;
+    return 1;
+  }
+  // The text of a row up to column x, counting wide characters as two columns.
+  function upToCol(row, x) {
+    let out = '', col = 0;
+    for (const c of row) { if (col >= x) break; col += colsOf(c.codePointAt(0)); out += c; }
+    return out;
+  }
+  const rawRows = () => lastContent.split('\n').map((l) => l.replace(CSI, ''));
+  // Average on-screen width of one column, from the widest row of the frame.
+  function colPx() {
+    let best = '', bestCols = 0;
+    for (const r of rawRows()) {
+      const t = r.replace(/\s+$/, '');
+      let n = 0; for (const c of t) n += colsOf(c.codePointAt(0));
+      if (n > bestCols) { best = t; bestCols = n; }
+    }
+    return bestCols ? textPx(best) / bestCols : charWidth();
+  }
   // Move in steps, not a column per key: the view slides only when the caret
-  // comes within a few columns of an edge, then lands with the caret a third
-  // of the way in, so most keys don't scroll at all.
+  // reaches an edge, then moves about a third of a screen, so most keys don't
+  // scroll and what was just typed stays in view.
   function followCaret(data) {
-    const [x, , shown, cols] = String(data).split(' ').map(Number);
+    const [x, y, shown, cols] = String(data).split(' ').map(Number);
     if (cols > 0 && cols !== paneCols) { paneCols = cols; fitFont(); }
     if (!MOBILE || !shown || Date.now() - typingAt > 3000) return;
-    const cw = charWidth(), pad = 10;                  // #term's left padding
-    const W = term.clientWidth, margin = 4 * cw;
+    const cw = charWidth(), pad = padX();
+    const W = term.clientWidth, margin = 1.5 * cw + pad; // slide only when the caret is at the visible edge
     const L = glide ? glide.to : term.scrollLeft;      // decide from where a glide is heading
-    const caret = pad + x * cw;
+    const caret = pad + textPx(upToCol(rawRows()[y] || '', x));
     let to = L;
     if (caret + margin <= W) to = 0;                   // fits from the start (new line, short input)
-    else if (caret > L + W - margin) to = caret - W / 3;   // near the right edge: slide right
-    else if (caret < L + margin) to = caret - W * 2 / 3;   // near the left edge (deleting): slide left
+    else if (caret > L + W - margin) to = caret - W * 0.7; // at the right edge: caret lands 70% across
+    else if (caret < L + margin) to = caret - W * 0.3;     // at the left edge (deleting): caret lands 30% across
     to = Math.max(0, Math.min(Math.round(to), term.scrollWidth - W));
     if (Math.abs(to - L) >= 1) glideTo(to);
   }
