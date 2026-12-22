@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -181,14 +182,19 @@ func getPaneHookStatus(target string) string {
 	return hs.Status
 }
 
-// sendTextToPane types text + Enter into a tmux pane
+// sendTextToPane types text + Enter into a tmux pane. Long text goes in as a
+// paste (see paste.go), and Enter follows once the TUI has taken it in.
 func sendTextToPane(target, text string) {
-	hexes := make([]string, 0, len(text)+1)
-	for _, b := range []byte(text + "\r") {
-		hexes = append(hexes, fmt.Sprintf("%02x", b))
+	if !needsPaste(text) {
+		exec.Command("tmux", sendKeysHexArgs(target, text+"\r")...).Run()
+		return
 	}
-	args := append([]string{"send-keys", "-t", target, "-H"}, hexes...)
-	exec.Command("tmux", args...).Run()
+	if err := pasteToPane(target, text); err != nil {
+		log.Printf("[send] paste to %s (%d bytes) failed: %v", target, len(text), err)
+		return
+	}
+	time.Sleep(150 * time.Millisecond)
+	exec.Command("tmux", "send-keys", "-t", target, "Enter").Run()
 }
 
 // ── HTTP handlers ──

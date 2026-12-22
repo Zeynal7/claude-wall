@@ -271,10 +271,12 @@
   window.addEventListener('pagehide', () => { if (ws) { ws.onclose = null; ws.close(); } });
   window.addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
   const scheduleFit = () => { if (fitPending) return; fitPending = true; requestAnimationFrame(() => { fitPending = false; fitFont(); }); };
-  const sendRaw = (data) => { if (data && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'input', data })); };
-  const send = (data) => {
+  // type 'paste' makes the server paste through a tmux buffer: no size limit,
+  // and Claude Code sees one paste, so a newline in it does not submit.
+  const sendRaw = (data, type = 'input') => { if (data && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, data })); };
+  const send = (data, type) => {
     if (!data) return;
-    sendRaw(data);
+    sendRaw(data, type);
     follow = true; toBottom(); updateScrollBtn(); // typing/keys means we're at the prompt
     noteTyping();
   };
@@ -562,6 +564,8 @@
     if (justComposed) { justComposed = false; kbd.value = ''; return; } // swallow the post-commit input
     if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') { kbd.value = ''; send('\r'); return; }
     if (e.inputType === 'deleteContentBackward') { kbd.value = ''; send('\x7f'); return; }
+    // mobile long-press paste; a keyboard's clipboard panel inserts as typing, so several lines count as a paste too
+    if (e.inputType === 'insertFromPaste' || (kbd.value.length > 1 && /[\r\n]/.test(kbd.value))) { send(kbd.value, 'paste'); kbd.value = ''; return; }
     flushKbd();
   });
 
@@ -572,7 +576,7 @@
     if (!files.length) files = [...(dt.items || [])].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter(Boolean);
     if (files.length) { e.preventDefault(); await sendFiles(files); return; }
     const text = dt.getData('text');
-    if (text) { e.preventDefault(); send(text); return; }
+    if (text) { e.preventDefault(); send(text, 'paste'); return; }
     // No text/files readable here (common on mobile long-press paste): let it
     // land in the hidden field so the input handler flushes it — don't swallow.
   });
@@ -771,11 +775,11 @@
           }
         }
         if (blobs.length) { await sendFiles(blobs); return; }
-        if (text) { send(text); return; }
+        if (text) { send(text, 'paste'); return; }
       } catch (_) { /* fall through to text */ }
     }
     if (navigator.clipboard && navigator.clipboard.readText) {
-      try { const t = await navigator.clipboard.readText(); if (t) send(t); } catch (_) {}
+      try { const t = await navigator.clipboard.readText(); if (t) send(t, 'paste'); } catch (_) {}
     }
   }
 

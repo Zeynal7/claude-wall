@@ -1683,7 +1683,8 @@ function createTile(pane) {
       return;
     }
     const text = e.clipboardData.getData('text');
-    if (text) sendInput(text);
+    // 'paste' goes through a tmux buffer: no size limit, bracketed for Claude Code
+    if (text && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'paste', data: text }));
   });
 
   // ── Approval bar (inside a waiting tile) ──

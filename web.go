@@ -602,12 +602,9 @@ func runWeb(port int) {
 		// left the message sitting unsent in the input box. So we (1) paste the
 		// text with no trailing newline, (2) pause briefly so the TUI finishes
 		// processing the paste, (3) press Enter (tmux maps "Enter" → \r → submit).
-		hexes := make([]string, 0, len(body.Text))
-		for _, b := range []byte(body.Text) {
-			hexes = append(hexes, fmt.Sprintf("%02x", b))
-		}
-		pasteArgs := append([]string{"send-keys", "-t", target, "-H"}, hexes...)
-		if err := exec.Command("tmux", pasteArgs...).Run(); err != nil {
+		// The paste goes through a tmux buffer, so its size has no limit.
+		if err := pasteToPane(target, body.Text); err != nil {
+			log.Printf("[web] /api/send to %s failed: %v", target, err)
 			http.Error(w, "send failed", 500)
 			return
 		}
@@ -973,12 +970,16 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 			case "input":
 				hub.touch(target)
 				if len(input.Data) > 0 {
-					hexes := make([]string, len(input.Data))
-					for i, b := range []byte(input.Data) {
-						hexes[i] = fmt.Sprintf("%02x", b)
+					if err := typeToPane(target, input.Data); err != nil {
+						log.Printf("[web] input to %s (%d bytes) failed: %v", target, len(input.Data), err)
 					}
-					args := append([]string{"send-keys", "-t", target, "-H"}, hexes...)
-					exec.Command("tmux", args...).Run()
+				}
+			case "paste": // pasted text, see paste.go
+				hub.touch(target)
+				if len(input.Data) > 0 {
+					if err := pasteToPane(target, input.Data); err != nil {
+						log.Printf("[web] paste to %s (%d bytes) failed: %v", target, len(input.Data), err)
+					}
 				}
 			case "history-mode":
 				if input.Data == "on" {

@@ -2221,7 +2221,8 @@ function createTile(pane) {
     e.preventDefault();
     const text = e.clipboardData.getData('text');
     if (text && ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'input', data: text }));
+      // 'paste' goes through a tmux buffer: no size limit, bracketed for Claude Code
+      ws.send(JSON.stringify({ type: 'paste', data: text }));
     }
   });
 
