@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -246,6 +247,7 @@ func (d *dailyStore) scan() {
 		dir = projectsDir()
 	}
 	present := map[string]bool{}
+	var read int64
 	filepath.WalkDir(dir, func(path string, de fs.DirEntry, err error) error {
 		if err != nil || de.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
@@ -263,6 +265,10 @@ func (d *dailyStore) scan() {
 		if cur == nil || cur.seen == nil || info.Size() < cur.offset {
 			cur = nil // new, cold or rewritten: count it from the start
 		}
+		read += info.Size()
+		if cur != nil {
+			read -= cur.offset
+		}
 		fsData := parseTranscript(path, cur)
 		if fsData == nil {
 			return nil
@@ -279,6 +285,12 @@ func (d *dailyStore) scan() {
 		} else if f.mtime < cold {
 			f.seen = nil // not active: free the uuids; a later change re-reads it whole
 		}
+	}
+	// Reading many MB leaves garbage counted against the process until Go
+	// returns it, and macOS stops the biggest processes first when memory is
+	// short. Return it now after a large read, such as the first full scan.
+	if read > 64<<20 {
+		debug.FreeOSMemory()
 	}
 }
 
