@@ -189,6 +189,7 @@ func runWeb(port int) {
 	initFinance()
 	initFleetLog() // central per-project logbook fed by agent runs
 	restoreFits()  // windows phones held when the wall last stopped
+	startPprof()   // only with CLAUDE_WALL_PPROF set
 	go hub.run()
 	sched.load()
 	go sched.run()
