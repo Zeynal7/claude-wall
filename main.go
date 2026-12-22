@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -69,7 +71,7 @@ func main() {
 			fatal("failed to detect panes: %v", err)
 		}
 		if len(panes) == 0 {
-			fatal("no Claude Code or Codex panes found")
+			fatal("no agent panes found (Claude Code, Codex, OpenCode, Pi or Antigravity)")
 		}
 		fmt.Println()
 		fmt.Printf("  %-22s %-20s %s\n", "TARGET", "DIRECTORY", "BRANCH")
@@ -157,7 +159,7 @@ type claudePane struct {
 	Dir     string `json:"dir"`     // full path
 	DirName string `json:"dirName"` // basename
 	Branch  string `json:"branch"`
-	Agent   string `json:"agent"`             // "claude" | "codex"
+	Agent   string `json:"agent"`             // "claude" | "codex" | "opencode" | "pi" | "agy"
 	Profile string `json:"profile,omitempty"` // claude account: "" personal, "work", …
 	Cols    string `json:"cols,omitempty"`    // pane width
 	Rows    string `json:"rows,omitempty"`    // pane height
@@ -166,7 +168,7 @@ type claudePane struct {
 func findClaudePanes() ([]claudePane, error) {
 	out, err := tmuxOutput(
 		"list-panes", "-a", "-F",
-		"#{session_name}:#{window_index}.#{pane_index}\t#{session_name}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_title}\t#{pane_tty}",
+		"#{session_name}:#{window_index}.#{pane_index}\t#{session_name}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_title}\t#{pane_tty}\t#{pane_width}\t#{pane_height}",
 	)
 	if err != nil {
 		return nil, err
@@ -179,27 +181,16 @@ func findClaudePanes() ([]claudePane, error) {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 6)
-		if len(parts) < 6 {
+		parts := strings.SplitN(line, "\t", 8)
+		if len(parts) < 8 {
 			continue
 		}
 		target, session, dir, cmd, title, tty := parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+		cols, rows := parts[6], parts[7]
 
-		// Title check only if command is NOT a regular shell (stale titles persist after exit)
-		shells := map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true}
-		// Match "claude" command OR Claude Code version (e.g. "2.0.76")
-		isClaude := cmd == "claude" ||
-			isVersionString(cmd) ||
-			(strings.Contains(title, "Claude Code") && !shells[cmd])
-		// Match OpenAI Codex CLI
-		isCodex := cmd == "codex" ||
-			(!shells[cmd] && (strings.Contains(title, "Codex") || strings.Contains(title, "codex")))
-		if !isClaude && !isCodex {
+		agent := detectAgent(cmd, title)
+		if agent == "" {
 			continue
-		}
-		agent := "claude"
-		if isCodex && !isClaude {
-			agent = "codex"
 		}
 
 		dotIdx := strings.LastIndex(target, ".")
@@ -208,7 +199,7 @@ func findClaudePanes() ([]claudePane, error) {
 		}
 		sessWin := target[:dotIdx]
 		// Dedup by pane (target), not window — a window may hold multiple
-		// agents (e.g. Claude + Codex side by side), each is its own tile.
+		// agents (e.g. Claude + OpenCode side by side), each is its own tile.
 		if seen[target] {
 			continue
 		}
@@ -216,9 +207,12 @@ func findClaudePanes() ([]claudePane, error) {
 
 		branch := gitBranch(dir)
 		dirName := baseName(dir)
+		// The hook status checks need the pane's dir; it was only recorded at
+		// startup, so panes started later fell back to terminal parsing.
+		setPaneDir(target, dir)
 
 		profile := ""
-		if agent == "claude" {
+		if agent == agentClaude {
 			profile = paneProfile(tty) // "" personal, "work", …
 		}
 
@@ -231,6 +225,8 @@ func findClaudePanes() ([]claudePane, error) {
 			Branch:  branch,
 			Agent:   agent,
 			Profile: profile,
+			Cols:    cols,
+			Rows:    rows,
 		})
 	}
 	return panes, nil
@@ -267,14 +263,42 @@ func tmuxDisplayTarget(target, format, fallback string) string {
 	return strings.TrimSpace(out)
 }
 
+// gitBranch is cached 30 s per directory: the pane list, the summary, the
+// feed and every hook asked git again (about 500 forks a minute).
+type branchEntry struct {
+	name string
+	at   time.Time
+}
+
+var (
+	branchMu    sync.Mutex
+	branchCache = map[string]branchEntry{}
+)
+
 func gitBranch(dir string) string {
-	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return "-"
+	branchMu.Lock()
+	e, ok := branchCache[dir]
+	branchMu.Unlock()
+	if ok && time.Since(e.at) < 30*time.Second {
+		return e.name
 	}
-	return strings.TrimSpace(string(out))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = dir
+	name := "-"
+	if out, err := cmd.Output(); err == nil {
+		name = strings.TrimSpace(string(out))
+	}
+	branchMu.Lock()
+	branchCache[dir] = branchEntry{name, time.Now()}
+	for d, e := range branchCache {
+		if time.Since(e.at) > 10*time.Minute {
+			delete(branchCache, d)
+		}
+	}
+	branchMu.Unlock()
+	return name
 }
 
 // isVersionString checks if cmd looks like a semver (e.g. "2.0.76")

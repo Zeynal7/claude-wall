@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Session launcher: list projects and start a fresh claude/codex tmux session
+// Session launcher: list projects and start a fresh claude/codex/opencode/pi/agy tmux session
 // in one, so new work can be spun up from the UI (incl. the phone) without tmux.
 
 type projectEntry struct {
@@ -203,8 +203,8 @@ func tmuxSessionName(base string) string {
 // "" for the work account when there is none.
 func agentCommand(agent string) string {
 	switch agent {
-	case "codex":
-		return "codex"
+	case agentCodex, agentOpenCode, agentPi, agentAgy:
+		return agent
 	case "claude-work":
 		return workClaudeCommand("")
 	default: // claude (personal)

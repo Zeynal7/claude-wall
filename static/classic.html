@@ -1,0 +1,3529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Claude Wall</title>
+<script>
+  // Phones/small touchscreens get the dedicated mobile UI. ?desktop=1 (or a saved
+  // preference) forces the full dashboard.
+  (function () {
+    try {
+      if (location.search.indexOf('desktop=1') >= 0) { localStorage.setItem('cw-force-desktop', '1'); }
+      if (localStorage.getItem('cw-force-desktop') === '1') return;
+      var small = matchMedia('(max-width:640px)').matches;
+      var touch = matchMedia('(pointer:coarse)').matches;
+      if (small && touch) location.replace('/m.html');
+    } catch (e) {}
+  })();
+</script>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="theme-color" content="#1a1c23">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-deep: #1a1c23;
+    --bg-surface: #21242d;
+    --bg-raised: #282b36;
+    --bg-hover: #2f3340;
+    --border: #363a4a;
+    --border-subtle: #2e3242;
+    --accent: #6ea1f7;
+    --accent-glow: rgba(110, 161, 247, 0.15);
+    --accent-muted: #5b8fe8;
+    --green: #4ade80;
+    --green-glow: rgba(74, 222, 128, 0.12);
+    --amber: #fbbf24;
+    --amber-glow: rgba(251, 191, 36, 0.12);
+    --red: #f87171;
+    --text: #e8eaef;
+    --text-secondary: #9ca3b0;
+    --text-muted: #6b7280;
+    --font-ui: 'DM Sans', -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', Menlo, Monaco, monospace;
+    --radius: 8px;
+    --radius-sm: 5px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg-deep);
+    font-family: var(--font-ui);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Header ── */
+  header {
+    padding: 10px 20px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-shrink: 0;
+    backdrop-filter: blur(12px);
+    position: relative;
+    z-index: 10;
+  }
+  header::after {
+    content: '';
+    position: absolute;
+    bottom: -1px;
+    left: 0; right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent-glow), transparent);
+  }
+  header h1 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  header h1 .logo {
+    width: 20px; height: 20px;
+    flex-shrink: 0;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,0.4));
+  }
+  header .count {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+    padding: 2px 8px;
+    background: var(--bg-raised);
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .status-summary {
+    font-size: 11px; font-family: var(--font-mono); color: var(--text-muted);
+    padding: 3px 10px; background: var(--bg-raised); border: 1px solid var(--border-subtle);
+    border-radius: 10px; white-space: nowrap;
+  }
+  .status-summary .s-working { color: var(--green); }
+  .status-summary .s-perm { color: var(--amber); }
+  .status-summary .s-idle { color: var(--text-muted); }
+
+  header #search {
+    margin-left: auto;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-family: var(--font-ui);
+    color: var(--text);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    width: 180px;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  header #search::placeholder { color: var(--text-muted); }
+  header #search:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+  }
+
+  header .refresh-btn {
+    padding: 5px 10px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all 0.15s;
+    font-family: var(--font-ui);
+    line-height: 1;
+  }
+  header .refresh-btn:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+    border-color: var(--text-muted);
+  }
+  .hdr-toggle {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 12px; font-size: 11px; color: var(--text-secondary);
+    cursor: pointer; white-space: nowrap;
+  }
+  .hdr-toggle:hover { background: var(--bg-hover); color: var(--text); }
+  .hdr-toggle input { margin: 0; accent-color: var(--accent); }
+
+  /* System metrics cluster */
+  .sys-metrics {
+    display: flex; align-items: center; gap: 12px;
+    margin-left: auto; padding: 3px 10px;
+    font-family: var(--font-mono); font-size: 11px;
+    background: var(--bg-raised); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); color: var(--text-secondary);
+  }
+  .sys-metrics + #search { margin-left: 10px; }
+  .sys-stat { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .sys-stat .sys-ic { font-size: 9px; color: var(--text-muted); letter-spacing: 0.5px; }
+  .sys-stat .sys-val { color: var(--text); font-variant-numeric: tabular-nums; min-width: 34px; }
+  .sys-stat.warn .sys-val { color: var(--amber); }
+  .sys-stat.crit .sys-val { color: #ef4444; }
+  .sys-bar {
+    width: 26px; height: 4px; border-radius: 2px;
+    background: var(--bg-deep); overflow: hidden; flex-shrink: 0;
+  }
+  .sys-bar > i {
+    display: block; height: 100%; width: 0%;
+    background: var(--accent); transition: width 0.4s ease, background 0.3s;
+  }
+  .sys-stat.warn .sys-bar > i { background: var(--amber); }
+  .sys-stat.crit .sys-bar > i { background: #ef4444; }
+  .sys-stat.sys-net .sys-val { color: var(--text-secondary); min-width: 0; }
+  .sys-metrics.offline { opacity: 0.4; }
+  @media (max-width: 1100px) {
+    .sys-stat .sys-ic, .sys-bar { display: none; }
+    .sys-metrics { gap: 8px; }
+  }
+  @media (max-width: 760px) { .sys-metrics { display: none; } }
+
+  /* ── Main Layout ── */
+  #main-container {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+  #main-container > #grid { flex: 1; }
+
+  /* ── Side Panel (Activity Feed + Approvals) ── */
+  #side-panel {
+    width: 320px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: width 0.2s;
+  }
+  #side-panel.collapsed { width: 0; border: none; }
+
+  .panel-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .panel-tab {
+    flex: 1;
+    padding: 8px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+    color: var(--text-muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s;
+    font-family: var(--font-ui);
+    background: none;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+  }
+  .panel-tab { position: relative; }
+  .panel-tab:hover { color: var(--text-secondary); }
+  .panel-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .panel-tab .badge {
+    position: absolute;
+    top: -2px;
+    right: -4px;
+    background: var(--amber);
+    color: #000;
+    font-size: 8px;
+    font-weight: 700;
+    min-width: 14px;
+    height: 14px;
+    line-height: 14px;
+    text-align: center;
+    padding: 0 3px;
+    border-radius: 7px;
+    font-weight: 700;
+  }
+
+  .panel-content {
+    flex: 1;
+    overflow-y: auto;
+    display: none;
+  }
+  .panel-content.active { display: block; }
+  .panel-content::-webkit-scrollbar { width: 4px; }
+  .panel-content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* Feed entries */
+  .feed-entry {
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 11px;
+    line-height: 1.4;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .feed-entry { cursor: pointer; }
+  .feed-entry:hover { background: var(--bg-raised); }
+  .feed-time { color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; flex-shrink: 0; white-space: nowrap; }
+  .feed-session { color: var(--accent); font-weight: 600; flex-shrink: 0; width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .feed-activity { color: var(--text-secondary); font-family: var(--font-mono); font-size: 10px; word-break: break-all; }
+  .feed-icon { flex-shrink: 0; font-size: 12px; }
+  .feed-entry[data-status="permission"] { background: rgba(251, 191, 36, 0.05); }
+  .feed-entry[data-status="idle"] .feed-icon { opacity: 0.4; }
+
+  /* Approval items */
+  .approval-item {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .approval-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .approval-session { color: var(--accent); font-weight: 600; font-size: 12px; }
+  .approval-activity {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 6px 8px;
+    background: var(--bg-deep);
+    border-radius: 4px;
+    margin-bottom: 8px;
+    word-break: break-all;
+  }
+  .approval-actions { display: flex; gap: 6px; }
+  .approval-btn {
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-family: var(--font-ui);
+    cursor: pointer;
+    border: 1px solid var(--border);
+    transition: all 0.15s;
+  }
+  .approval-btn.approve, .approval-btn.approve-always { background: rgba(74, 222, 128, 0.1); color: var(--green); border-color: rgba(74, 222, 128, 0.3); }
+  .approval-btn.approve:hover, .approval-btn.approve-always:hover { background: rgba(74, 222, 128, 0.2); }
+  .approval-btn.deny { background: rgba(248, 113, 113, 0.1); color: var(--red); border-color: rgba(248, 113, 113, 0.3); }
+  .approval-btn.deny:hover { background: rgba(248, 113, 113, 0.2); }
+  .approval-btn.focus-btn { margin-left: auto; color: var(--accent); border-color: rgba(110, 161, 247, 0.3); background: rgba(110, 161, 247, 0.06); }
+  .approval-btn.focus-btn:hover { background: rgba(110, 161, 247, 0.12); }
+
+  /* Task items */
+  .task-item {
+    padding: 10px 12px; border-bottom: 1px solid var(--border-subtle);
+  }
+  .task-header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .task-target { color: var(--accent); font-weight: 600; font-size: 12px; }
+  .task-status { font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; padding: 1px 6px; border-radius: 8px; }
+  .task-status.running { color: var(--green); background: rgba(74,222,128,0.1); }
+  .task-status.paused { color: var(--amber); background: rgba(251,191,36,0.1); }
+  .task-status.completed { color: var(--text-muted); background: var(--bg-raised); }
+  .task-status.stopped { color: var(--red); background: rgba(248,113,113,0.1); }
+  .task-command { font-family: var(--font-mono); font-size: 10px; color: var(--text-secondary); padding: 4px 8px; background: var(--bg-deep); border-radius: 4px; margin-bottom: 6px; word-break: break-all; }
+  .task-meta { font-size: 10px; color: var(--text-muted); display: flex; gap: 10px; margin-bottom: 6px; font-family: var(--font-mono); }
+  .task-actions { display: flex; gap: 6px; }
+  .task-btn { padding: 3px 10px; border-radius: 4px; font-size: 10px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-raised); color: var(--text-secondary); transition: all 0.15s; font-family: var(--font-ui); }
+  .task-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .task-btn.danger { color: var(--red); border-color: rgba(248,113,113,0.3); }
+  .task-btn.danger:hover { background: rgba(248,113,113,0.1); }
+
+  /* PM task badge in tile header */
+  .pm-badge {
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: var(--bg-raised);
+    white-space: nowrap;
+    transition: all 0.15s;
+  }
+  .pm-badge:hover { background: var(--bg-hover); color: var(--text); }
+  .pm-badge .pm-done { color: var(--green); }
+  .pm-badge .pm-active { color: var(--accent); }
+
+  /* PM panel */
+  .pm-agent-group { border-bottom: 1px solid var(--border-subtle); }
+  .pm-agent-header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; cursor: pointer;
+    font-size: 12px; font-weight: 600; color: var(--text);
+  }
+  .pm-agent-header:hover { background: var(--bg-hover); }
+  .pm-agent-header .pm-progress-bar {
+    flex: 1; height: 4px; background: var(--bg-deep); border-radius: 2px; overflow: hidden;
+  }
+  .pm-progress-bar .pm-bar-done { height: 100%; background: var(--green); float: left; }
+  .pm-progress-bar .pm-bar-active { height: 100%; background: var(--accent); float: left; }
+  .pm-agent-header .pm-counts { font-size: 10px; font-family: var(--font-mono); color: var(--text-muted); white-space: nowrap; }
+  .pm-agent-actions { display: flex; gap: 4px; }
+  .pm-task-list { padding: 0 12px 8px; }
+  .pm-task {
+    display: flex; align-items: flex-start; gap: 8px; padding: 5px 0;
+    font-size: 11px; color: var(--text-secondary); cursor: default;
+  }
+  .pm-task-icon { flex-shrink: 0; width: 16px; text-align: center; }
+  .pm-task-subject { flex: 1; line-height: 1.4; }
+  .pm-task-subject.active-task { color: var(--text); font-weight: 500; }
+  .pm-task-action {
+    flex-shrink: 0; font-size: 9px; padding: 2px 8px; border-radius: 4px;
+    cursor: pointer; border: 1px solid var(--border); background: var(--bg-raised);
+    color: var(--text-muted); transition: all 0.15s; font-family: var(--font-ui);
+  }
+  .pm-task-action:hover { background: var(--bg-hover); color: var(--text); }
+  .pm-empty { padding: 30px 12px; text-align: center; color: var(--text-muted); font-size: 12px; }
+
+  /* New task form */
+  .task-form { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .task-form-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; }
+  .task-form select, .task-form input { width: 100%; padding: 5px 8px; font-size: 11px; font-family: var(--font-ui); color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 4px; outline: none; margin-bottom: 6px; }
+  .task-form select:focus, .task-form input:focus { border-color: var(--accent); }
+  .task-form-row { display: flex; gap: 6px; }
+  .task-form-row input { flex: 1; }
+  .task-form button { width: 100%; padding: 6px; font-size: 11px; font-family: var(--font-ui); background: var(--accent); color: #fff; border: none; border-radius: 4px; cursor: pointer; margin-top: 4px; }
+  .task-form button:hover { opacity: 0.85; }
+
+  /* Webhook items */
+  .webhook-item {
+    padding: 10px 12px; border-bottom: 1px solid var(--border-subtle);
+  }
+  .webhook-header { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+  .webhook-type { font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; padding: 1px 6px; border-radius: 8px; font-weight: 600; }
+  .webhook-type.slack { color: #e01e5a; background: rgba(224,30,90,0.1); }
+  .webhook-type.discord { color: #5865f2; background: rgba(88,101,242,0.1); }
+  .webhook-type.generic { color: var(--accent); background: var(--accent-glow); }
+  .webhook-type.telegram { color: #29b6f6; background: rgba(41,182,246,0.1); }
+  .webhook-url { font-family: var(--font-mono); font-size: 10px; color: var(--text-secondary); padding: 4px 8px; background: var(--bg-deep); border-radius: 4px; margin-bottom: 4px; word-break: break-all; overflow: hidden; text-overflow: ellipsis; }
+  .webhook-events { font-size: 10px; color: var(--text-muted); display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .webhook-events span { padding: 1px 6px; background: var(--bg-raised); border-radius: 4px; border: 1px solid var(--border-subtle); }
+  .webhook-actions { display: flex; gap: 6px; }
+
+  /* Webhook form */
+  .wh-form { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .wh-form-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; }
+  .wh-form input, .wh-form select { width: 100%; padding: 5px 8px; font-size: 11px; font-family: var(--font-ui); color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 4px; outline: none; margin-bottom: 6px; }
+  .wh-form input:focus, .wh-form select:focus { border-color: var(--accent); }
+  .wh-form-checks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .wh-form-checks label { font-size: 10px; color: var(--text-secondary); display: flex; align-items: center; gap: 3px; cursor: pointer; }
+  .wh-form-checks input[type="checkbox"] { width: auto; margin: 0; accent-color: var(--accent); }
+  .wh-form button { width: 100%; padding: 6px; font-size: 11px; font-family: var(--font-ui); background: var(--accent); color: #fff; border: none; border-radius: 4px; cursor: pointer; margin-top: 4px; }
+  .wh-form button:hover { opacity: 0.85; }
+  .wh-or { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 10px; color: var(--text-muted); }
+  .wh-or::before, .wh-or::after { content: ''; flex: 1; height: 1px; background: var(--border-subtle); }
+  .secrets-section { border-top: 1px solid var(--border); padding: 10px 12px; overflow: hidden; }
+  .secrets-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
+  .secret-item { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 11px; }
+  .secret-item .secret-name { color: var(--accent); font-family: var(--font-mono); font-weight: 500; }
+  .secret-item .secret-val { color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; flex: 1; }
+  .secret-item .secret-del { cursor: pointer; color: var(--text-muted); font-size: 12px; padding: 2px 4px; border-radius: 3px; }
+  .secret-item .secret-del:hover { color: var(--red); background: rgba(248,113,113,0.1); }
+  .secret-add { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+  .secret-add input { flex: 1 1 0; min-width: 0; padding: 4px 6px; font-size: 10px; font-family: var(--font-mono); color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 4px; outline: none; }
+  .secret-add input:focus { border-color: var(--accent); }
+  .secret-add button { flex-shrink: 0; padding: 4px 10px; font-size: 10px; background: var(--accent); color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+
+  /* ── Summary Card (hover tooltip) ── */
+
+  /* ── Toggle button ── */
+  .panel-toggle {
+    position: fixed;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 50;
+    padding: 8px 4px;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-right: none;
+    border-radius: 6px 0 0 6px;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12px;
+    transition: all 0.15s;
+  }
+  .panel-toggle:hover { color: var(--text); background: var(--bg-hover); }
+  #side-panel:not(.collapsed) ~ .panel-toggle { right: 320px; }
+
+  /* ── Minimized Bar ── */
+  #min-strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 12px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+  }
+  #min-strip.hidden { display: none; }
+  #min-toggle {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    white-space: nowrap;
+    align-self: center;
+  }
+  #min-toggle:hover { color: var(--text); border-color: var(--accent); }
+  #min-toggle #min-caret { font-size: 9px; transition: transform .12s; }
+  #min-strip.expanded #min-toggle #min-caret { transform: rotate(90deg); }
+  #min-toggle #min-count { color: var(--accent); font-weight: 600; }
+  #minimized-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    scrollbar-width: thin;
+  }
+  #min-strip.expanded #minimized-bar { flex-wrap: wrap; overflow-x: visible; }
+  #minimized-bar .tile {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-raised);
+  }
+  #minimized-bar .tile .tile-body { display: none; }
+  #minimized-bar .tile .tile-header {
+    border-bottom: none;
+    border-radius: var(--radius-sm);
+    padding: 3px 10px;
+    background: transparent;
+  }
+
+  /* ── Grid ── */
+  #grid {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg-deep);
+  }
+  /* Tiles are placed from their layout rect (--x/--y/--w/--h in 0..1): 6px outer padding, 3px gaps */
+  #grid > .tile {
+    position: absolute;
+    left: calc(6px + var(--x, 0) * (100% - 9px));
+    top: calc(6px + var(--y, 0) * (100% - 9px));
+    width: calc(var(--w, 1) * (100% - 9px) - 3px);
+    height: calc(var(--h, 1) * (100% - 9px) - 3px);
+  }
+  #grid > .tile.zoomed { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  /* Group filter dropdown in header */
+  #group-filter {
+    padding: 3px 8px;
+    font-size: 11px;
+    font-family: var(--font-ui);
+    color: var(--text-secondary);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    outline: none;
+    cursor: pointer;
+  }
+  #group-filter:hover { border-color: var(--accent); }
+
+  /* ── Tile ── */
+  .tile {
+    background: var(--bg-surface);
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-subtle);
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .tile:hover { border-color: var(--border); }
+
+  /* Active tile */
+  .tile.active {
+    border-color: var(--green);
+    box-shadow: 0 0 0 1px var(--green), 0 0 20px -4px var(--green-glow), inset 0 0 20px -12px var(--green-glow);
+  }
+  .tile.active .tile-header { background: rgba(34, 197, 94, 0.04); }
+  .tile.active .tile-header .session,
+  .tile.active .tile-header .dir,
+  .tile.active .tile-header .branch { color: var(--text); }
+
+  .tile.zoomed {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    z-index: 100;
+    border-radius: 0;
+    border: none;
+  }
+  .tile.removing { opacity: 0; transition: opacity 0.3s; }
+
+  /* Free-form resize handles — drag a tile edge to resize its column/row */
+  .rz { position: absolute; z-index: 7; }
+  .rz-e { top: 0; bottom: 0; right: -5px; width: 8px; cursor: col-resize; }
+  .rz-w { top: 0; bottom: 0; left: -5px; width: 8px; cursor: col-resize; }
+  .rz-s { left: 0; right: 0; bottom: -5px; height: 8px; cursor: row-resize; }
+  .rz-n { left: 0; right: 0; top: -5px; height: 8px; cursor: row-resize; }
+  .rz-se, .rz-sw, .rz-ne, .rz-nw { width: 12px; height: 12px; z-index: 8; }
+  .rz-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+  .rz-nw { left: -6px; top: -6px; cursor: nwse-resize; }
+  .rz-sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+  .rz-ne { right: -6px; top: -6px; cursor: nesw-resize; }
+  .rz::after {
+    content: ''; position: absolute; border-radius: 2px;
+    background: var(--accent); opacity: 0; transition: opacity 0.12s;
+  }
+  .rz-e::after, .rz-w::after { top: 20%; bottom: 20%; left: 3px; width: 2px; }
+  .rz-s::after, .rz-n::after { left: 20%; right: 20%; top: 3px; height: 2px; }
+  .rz:hover::after, .rz.dragging::after { opacity: 0.8; }
+  .tile.no-e .rz-e, .tile.no-e .rz-se, .tile.no-e .rz-ne,
+  .tile.no-w .rz-w, .tile.no-w .rz-sw, .tile.no-w .rz-nw,
+  .tile.no-s .rz-s, .tile.no-s .rz-se, .tile.no-s .rz-sw,
+  .tile.no-n .rz-n, .tile.no-n .rz-ne, .tile.no-n .rz-nw,
+  .tile.zoomed .rz, #minimized-bar .rz { display: none; }
+  body.grid-resizing, body.grid-resizing * { user-select: none !important; }
+  body.grid-resizing.rz-col, body.grid-resizing.rz-col * { cursor: col-resize !important; }
+  body.grid-resizing.rz-row, body.grid-resizing.rz-row * { cursor: row-resize !important; }
+  body.grid-resizing.rz-both, body.grid-resizing.rz-both * { cursor: nwse-resize !important; }
+  body.grid-resizing.rz-both-alt, body.grid-resizing.rz-both-alt * { cursor: nesw-resize !important; }
+  @media (max-width: 768px) { .rz { display: none; } }
+  .tile-ghost { opacity: 0.2; }
+
+  /* Permission status */
+  .tile[data-status="permission"] {
+    border-color: var(--amber);
+    box-shadow: 0 0 0 1px var(--amber), 0 0 24px -4px var(--amber-glow);
+    animation: pulse-permission 2s ease-in-out infinite;
+  }
+  .tile[data-status="permission"] .tile-header {
+    background: rgba(245, 158, 11, 0.06);
+  }
+
+  @keyframes pulse-permission {
+    0%, 100% { box-shadow: 0 0 0 1px var(--amber), 0 0 24px -4px var(--amber-glow); }
+    50% { box-shadow: 0 0 0 1px var(--amber), 0 0 40px -4px rgba(245, 158, 11, 0.2); }
+  }
+
+  /* Working status */
+  .tile[data-status="working"] {
+    border-color: rgba(34, 197, 94, 0.3);
+  }
+
+  /* Error status */
+  .tile[data-status="error"] {
+    border-color: var(--red);
+    box-shadow: 0 0 0 1px var(--red), 0 0 20px -4px rgba(248, 113, 113, 0.15);
+  }
+  .tile[data-status="error"] .tile-header {
+    background: rgba(248, 113, 113, 0.06);
+  }
+
+  /* ── Tile Header ── */
+  .tile-header {
+    padding: 6px 10px;
+    background: var(--bg-raised);
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+    cursor: grab;
+    user-select: none;
+    border-bottom: 1px solid var(--border-subtle);
+    font-weight: 500;
+  }
+  .tile-header:active { cursor: grabbing; }
+
+  .tile-header .tile-num {
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--border);
+    width: 16px; height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+  }
+  .tile-header .agent-badge {
+    font-size: 10px; font-weight: 700; line-height: 1;
+    width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--font-ui);
+  }
+  .tile-header .agent-badge.claude {
+    color: #d97706; background: rgba(217,119,6,0.12);
+    border: 1px solid rgba(217,119,6,0.25);
+  }
+  .tile-header .agent-badge.codex {
+    color: #10a37f; background: rgba(16,163,127,0.12);
+    border: 1px solid rgba(16,163,127,0.25);
+  }
+  .tile-header .agent-badge.opencode {
+    color: #d6d3cf; background: rgba(214,211,207,0.10);
+    border: 1px solid rgba(214,211,207,0.25);
+  }
+  .tile-header .agent-badge.pi {
+    color: #7fcfe0; background: rgba(127,207,224,0.12);
+    border: 1px solid rgba(127,207,224,0.25);
+  }
+  .tile-header .agent-badge.agy {
+    color: #4285f4; background: rgba(66,133,244,0.12);
+    border: 1px solid rgba(66,133,244,0.28);
+  }
+  .tile-header .session {
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .tile-header .sep { color: var(--text-muted); font-size: 8px; }
+  .tile-header .dir { color: var(--text-secondary); }
+  .tile-header .branch {
+    color: #a78bfa;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    background: rgba(167, 139, 250, 0.08);
+    border-radius: 3px;
+  }
+
+  /* Status Dot */
+  .tile-header .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    transition: all 0.3s;
+  }
+  .tile-header .status-dot.idle { background: var(--text-muted); }
+  .tile-header .status-dot.working {
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+  }
+  .tile-header .status-dot.permission {
+    background: var(--amber);
+    box-shadow: 0 0 6px var(--amber);
+    animation: pulse-dot 1.2s ease-in-out infinite;
+  }
+  .tile-header .status-dot.connecting { background: var(--text-muted); opacity: 0.5; }
+  .tile-header .status-dot.error { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  .tile-header .status-dot.disconnected { background: var(--red); }
+
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; box-shadow: 0 0 6px var(--amber); }
+    50% { opacity: 0.5; box-shadow: 0 0 2px var(--amber); }
+  }
+
+  /* Status Label */
+  .tile-header .status-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    font-weight: 600;
+  }
+  .tile-header .status-label.idle { color: transparent; }
+  .tile-header .status-label.working { color: var(--green); }
+  .tile-header .status-label.permission { color: var(--amber); }
+  .tile-header .status-label.error { color: var(--red); }
+
+  .tile-header .pane-id {
+    font-size: 9px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    opacity: 0.6;
+  }
+  .tile-header .pane-size {
+    font-size: 9px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: var(--bg-raised);
+  }
+  .tile-header .pane-size.narrow {
+    color: var(--amber);
+    background: rgba(251, 191, 36, 0.08);
+    cursor: pointer;
+  }
+  .tile-header .pane-size.narrow::after { content: ' ⚠'; }
+  .tile-header .spacer { flex: 1; }
+  .tile-header .activity-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tile-header .activity-label:empty { display: none; }
+  .tile-header .perm-mode {
+    font-size: 9px; font-family: var(--font-mono); font-weight: 600;
+    padding: 1px 6px; border-radius: 8px;
+  }
+  .tile-header .perm-mode:empty { display: none; }
+  .tile-header .perm-mode.mode-bypass { color: var(--red); background: rgba(248,113,113,0.1); }
+  .tile-header .perm-mode.mode-plan { color: #67e8f9; background: rgba(103,232,249,0.1); }
+  .tile-header .perm-mode.mode-edits { color: #a78bfa; background: rgba(167,139,250,0.1); }
+  .tile-header .perm-mode.mode-default { color: var(--text-muted); background: rgba(255,255,255,0.05); }
+  .tile-header .sched-badge {
+    font-size: 9px; font-family: var(--font-mono); font-weight: 600;
+    color: var(--accent); background: rgba(110,161,247,0.1);
+    padding: 1px 6px; border-radius: 8px;
+  }
+
+  /* Header Buttons */
+  .tile.blurred .tile-body { filter: blur(6px); pointer-events: none; }
+  .tile.blurred .tile-header .session,
+  .tile.blurred .tile-header .dir,
+  .tile.blurred .tile-header .branch,
+  .tile.blurred .tile-header .pane-id,
+  .tile.blurred .tile-header .pane-size,
+  .tile.blurred .tile-header .activity-label { filter: blur(5px); }
+
+  .tile-header .goto-btn,
+  .tile-header .zoom-btn {
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12px;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    transition: all 0.15s;
+  }
+  @keyframes mic-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+  .tile-header .goto-btn:hover,
+  .tile-header .zoom-btn:hover,
+  .tile-header .more-btn:hover {
+    color: var(--text);
+    background: rgba(255,255,255,0.06);
+  }
+  .more-wrap { position: relative; display: flex; }
+  .tile-header .more-btn {
+    color: var(--text-muted); cursor: pointer; font-size: 14px;
+    width: 20px; height: 20px; display: flex; align-items: center;
+    justify-content: center; border-radius: 4px; transition: all 0.15s;
+  }
+  .more-menu {
+    position: absolute; top: 24px; right: 0; z-index: 9999;
+    background: #1e1e2e; border: 1px solid #444;
+    border-radius: 6px; padding: 4px 0; min-width: 160px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+  }
+  .more-menu-item {
+    padding: 6px 12px; font-size: 11px; color: #ccc;
+    cursor: pointer; white-space: nowrap; font-family: var(--font-ui);
+  }
+  .more-menu-item:hover { background: #333; color: #fff; }
+  .more-menu-sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 3px 8px;
+  }
+  .more-menu-item.font-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0;
+    gap: 0;
+  }
+  .more-menu-item.font-row:hover { background: transparent; }
+  .font-row .font-down,
+  .font-row .font-up {
+    flex: 1;
+    text-align: center;
+    padding: 6px 0;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+    border-radius: var(--radius-sm);
+  }
+  .font-row .font-down:hover,
+  .font-row .font-up:hover { background: #333; color: #fff; }
+  .font-row .font-label {
+    color: var(--text-muted);
+    font-size: 11px;
+    pointer-events: none;
+  }
+  .more-menu-item.pane-info {
+    padding: 4px 12px; font-size: 9px; color: var(--text-muted);
+    cursor: default; border-top: 1px solid var(--border-subtle); margin-top: 2px;
+    font-family: var(--font-mono);
+  }
+  .more-menu-item.pane-info:hover { background: transparent; color: var(--text-muted); }
+
+  /* ── Tile Body (Terminal) ── */
+  .tile-body {
+    flex: 1;
+    overflow: auto;
+    position: relative;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.5;
+    background: var(--bg-deep);
+  }
+  .tile-body:focus { outline: none; }
+
+  /* Scrollbar */
+  .tile-body::-webkit-scrollbar { width: 6px; height: 6px; }
+  .tile-body::-webkit-scrollbar-track { background: transparent; }
+  .tile-body::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 3px;
+  }
+  .tile-body::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+  .tile-body::-webkit-scrollbar-corner { background: transparent; }
+
+  .tile-body pre {
+    margin: 0;
+    padding: 0 8px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    color: var(--text);
+    background: transparent;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .tile-body pre.history { padding-top: 6px; }
+  .tile-body .hrule {
+    display: block;
+    height: 1px;
+    background: var(--border);
+    margin: 2px -8px;
+    width: calc(100% + 16px);
+  }
+  .tile-body pre.live { padding-bottom: 6px; }
+
+  /* Floating action buttons */
+  .tile-fab {
+    position: absolute;
+    width: 28px; height: 28px;
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s, background 0.15s;
+    z-index: 5;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    background: var(--bg-raised);
+  }
+  .tile:hover .tile-fab { opacity: 0.7; }
+  #minimized-bar .tile .tile-fab { display: none; }
+  #minimized-bar .tile .more-btn { display: none; }
+  .tile-fab:hover { opacity: 1 !important; background: var(--bg-hover); color: var(--text); }
+  .drop-overlay {
+    position: absolute; inset: 0; z-index: 20;
+    display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    background: rgba(110, 161, 247, 0.2); border: 3px dashed var(--accent);
+    border-radius: inherit; pointer-events: none;
+    backdrop-filter: blur(4px);
+  }
+  .drop-overlay .drop-icon { font-size: 36px; }
+  .drop-overlay .drop-text { font-size: 15px; color: var(--accent); font-weight: 600; letter-spacing: 0.5px; }
+  .tile.drag-over .drop-overlay { display: flex; }
+  .tile.drag-over .tile-body { overflow: hidden; }
+  .scroll-fab { right: 10px; bottom: 10px; }
+  .scroll-fab.hidden { opacity: 0 !important; pointer-events: none; }
+  .mic-fab { right: 10px; bottom: 44px; }
+  .mic-fab.recording { background: rgba(248, 113, 113, 0.15); border-color: rgba(248, 113, 113, 0.3); animation: mic-pulse 1s infinite; }
+  .tile-close {
+    position: absolute; top: 36px; right: 6px; z-index: 10;
+    width: 28px; height: 28px; display: none; align-items: center; justify-content: center;
+    font-size: 13px; color: var(--text-muted); background: var(--bg-raised);
+    border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+    opacity: 0; transition: opacity 0.15s;
+  }
+  .tile:hover .tile-close { display: flex; opacity: 0.5; }
+  .tile-close:hover { opacity: 1 !important; color: var(--red); background: rgba(248,113,113,0.15); border-color: rgba(248,113,113,0.3); }
+
+  /* Command Palette */
+  .cmd-overlay {
+    display: none;
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.5);
+    backdrop-filter: blur(4px);
+    z-index: 200;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 15vh;
+  }
+  .cmd-overlay.open { display: flex; }
+  .cmd-modal {
+    width: 520px;
+    max-height: 420px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .cmd-input {
+    padding: 14px 18px;
+    font-size: 14px;
+    font-family: var(--font-ui);
+    color: var(--text);
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border-subtle);
+    outline: none;
+  }
+  .cmd-input::placeholder { color: var(--text-muted); }
+  .cmd-results {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 0;
+  }
+  .cmd-results::-webkit-scrollbar { width: 4px; }
+  .cmd-results::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .cmd-item {
+    padding: 8px 18px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text-secondary);
+    transition: background 0.1s;
+  }
+  .cmd-item:hover, .cmd-item.active { background: var(--bg-raised); color: var(--text); }
+  .cmd-item .cmd-icon { font-size: 14px; width: 20px; text-align: center; flex-shrink: 0; }
+  .cmd-item .cmd-label { flex: 1; }
+  .cmd-item .cmd-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+  .cmd-item .cmd-kbd {
+    font-size: 10px;
+    color: var(--text-muted);
+    background: var(--bg-deep);
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+  }
+  .cmd-section {
+    padding: 6px 18px 4px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  .cmd-footer {
+    padding: 8px 18px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    gap: 16px;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  /* Keyboard Shortcuts Help */
+  .kbd-modal { width: 480px; }
+  .kbd-title {
+    padding: 14px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .kbd-rows {
+    padding: 12px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  .kbd-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    color: var(--text-secondary);
+    gap: 12px;
+  }
+  .kbd-row .kbd-keys { display: flex; gap: 4px; flex-shrink: 0; }
+  .kbd-row kbd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 7px;
+    color: var(--text);
+  }
+  .kbd-sec {
+    margin-top: 6px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+
+  /* Mastermind Chat Drawer */
+  .mm-drawer {
+    position: fixed; top: 0; right: -400px; bottom: 0; width: 400px;
+    background: var(--bg-surface); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; z-index: 200;
+    transition: right 0.25s ease;
+    box-shadow: -8px 0 30px rgba(0,0,0,0.3);
+  }
+  .mm-drawer.open { right: 0; }
+  .mm-header {
+    padding: 12px 16px; display: flex; align-items: center;
+    border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .mm-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .mm-model-select {
+    margin-left: auto; padding: 3px 6px; font-size: 11px;
+    font-family: var(--font-ui); color: var(--text-secondary);
+    background: var(--bg-raised); border: 1px solid var(--border);
+    border-radius: 4px; outline: none; cursor: pointer;
+  }
+  .mm-model-select:hover { border-color: var(--accent); }
+  .mm-close { margin-left: 8px; cursor: pointer; color: var(--text-muted); font-size: 14px; }
+  .mm-close:hover { color: var(--text); }
+  .mm-messages {
+    flex: 1; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .mm-messages::-webkit-scrollbar { width: 4px; }
+  .mm-messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .mm-msg {
+    padding: 8px 12px; border-radius: 8px; font-size: 12px;
+    line-height: 1.5; max-width: 90%; word-wrap: break-word;
+  }
+  .mm-msg.user {
+    align-self: flex-end; background: rgba(110, 161, 247, 0.15);
+    color: var(--text); border-bottom-right-radius: 2px;
+  }
+  .mm-msg.assistant {
+    align-self: flex-start; background: var(--bg-raised);
+    color: var(--text-secondary); border-bottom-left-radius: 2px;
+  }
+  .mm-msg.assistant p { margin: 4px 0; }
+  .mm-msg.assistant code { background: var(--bg-deep); padding: 1px 4px; border-radius: 3px; font-family: var(--font-mono); font-size: 11px; }
+  .mm-msg.assistant pre { background: var(--bg-deep); padding: 8px; border-radius: 4px; margin: 6px 0; overflow-x: auto; }
+  .mm-msg.assistant pre code { background: none; padding: 0; }
+  .mm-msg.assistant ul, .mm-msg.assistant ol { padding-left: 18px; margin: 4px 0; }
+  .mm-msg.assistant strong { color: var(--text); }
+  .mm-msg.assistant h1, .mm-msg.assistant h2, .mm-msg.assistant h3 { color: var(--text); font-size: 13px; margin: 8px 0 4px; }
+  .mm-msg.tool {
+    align-self: flex-start; background: rgba(74, 222, 128, 0.08);
+    color: var(--green); font-size: 11px; font-family: var(--font-mono);
+  }
+  .mm-msg.error {
+    align-self: flex-start; background: rgba(248, 113, 113, 0.1);
+    color: var(--red); font-size: 11px;
+  }
+  .mm-msg.status {
+    align-self: center; color: var(--text-muted); font-size: 11px;
+    font-style: italic;
+  }
+  .mm-input-row {
+    padding: 10px 12px; border-top: 1px solid var(--border);
+    display: flex; gap: 8px; flex-shrink: 0;
+  }
+  .mm-input {
+    flex: 1; padding: 8px 12px; font-size: 12px; font-family: var(--font-ui);
+    color: var(--text); background: var(--bg-raised);
+    border: 1px solid var(--border); border-radius: 6px; outline: none;
+  }
+  .mm-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+  .mm-send {
+    padding: 8px 14px; font-size: 14px; cursor: pointer;
+    background: var(--accent); color: #fff; border: none;
+    border-radius: 6px; font-weight: 600;
+    transition: opacity 0.15s;
+  }
+  .mm-send:hover { opacity: 0.85; }
+  .mm-send:disabled { opacity: 0.4; cursor: not-allowed; }
+  .mm-trigger {
+    position: fixed; bottom: 20px; right: 20px; z-index: 150;
+    width: 48px; height: 48px; border-radius: 50%;
+    background: var(--bg-raised); border: 1px solid var(--border);
+    font-size: 22px; cursor: pointer; display: flex;
+    align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    transition: all 0.15s;
+  }
+  .mm-trigger:hover { background: var(--bg-hover); transform: scale(1.05); }
+
+  /* ── Mobile responsive ── */
+  @media (max-width: 768px) {
+    header { padding: 6px 10px; gap: 8px; flex-wrap: wrap; }
+    header h1 { font-size: 11px; }
+    header #search { width: 100%; order: 10; margin-left: 0; }
+    .status-summary { font-size: 10px; padding: 2px 6px; }
+
+    #main-container { flex-direction: column; }
+
+    /* Stack tiles vertically on mobile */
+    #grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      grid-auto-rows: minmax(200px, 1fr);
+      overflow-y: auto;
+      padding: 4px;
+      gap: 4px;
+    }
+    #grid > .tile { position: relative; left: auto; top: auto; width: auto; height: auto; }
+
+    /* Side panel becomes bottom sheet */
+    #side-panel {
+      width: 100% !important;
+      max-height: 40vh;
+      border-left: none;
+      border-top: 1px solid var(--border);
+    }
+    #side-panel.collapsed { max-height: 0; }
+    .panel-toggle { display: none; }
+
+    /* Tile adjustments */
+    .tile-header { font-size: 10px; padding: 4px 8px; gap: 4px; flex-wrap: wrap; }
+    .tile-header .pane-id,
+    .tile-header .pane-size { display: none; }
+    .tile-header .sep { display: none; }
+    .tile-header .session,
+    .tile-header .dir,
+    .tile-header .branch { font-size: 10px; }
+    .tile-body { font-size: 10px; line-height: 1.3; }
+
+    /* Minimized bar scrollable */
+    #minimized-bar { overflow-x: auto; flex-wrap: nowrap; }
+
+    /* Mastermind full-width on mobile */
+    .mm-drawer { width: 100%; right: -100%; }
+    .mm-trigger { bottom: 12px; right: 12px; width: 40px; height: 40px; font-size: 18px; }
+
+    /* Command palette full-width */
+    .cmd-modal { width: 95%; max-height: 70vh; }
+
+    /* Zoom = truly fullscreen */
+    .tile.zoomed { border-radius: 0; }
+
+    /* Larger touch targets for buttons */
+    .tile-header .goto-btn,
+    .tile-header .zoom-btn,
+    .tile-header .more-btn { width: 28px; height: 28px; font-size: 14px; }
+    .tile-fab { width: 36px; height: 36px; font-size: 16px; }
+    .scroll-fab { right: 8px; bottom: 8px; }
+    .mic-fab { right: 8px; bottom: 50px; }
+  }
+
+  /* Small phones */
+  @media (max-width: 400px) {
+    #grid { grid-auto-rows: minmax(150px, 1fr); }
+    .tile-body { font-size: 9px; }
+    .tile-header .activity-label { display: none; }
+  }
+
+  /* ANSI color overrides for dark theme */
+  .ansi-bright-black-fg { color: #6b7280 !important; }
+  .ansi-bright-red-fg { color: #f87171 !important; }
+  .ansi-bright-green-fg { color: #4ade80 !important; }
+  .ansi-bright-yellow-fg { color: #fbbf24 !important; }
+  .ansi-bright-blue-fg { color: #60a5fa !important; }
+  .ansi-bright-magenta-fg { color: #c084fc !important; }
+  .ansi-bright-cyan-fg { color: #22d3ee !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1><img class="logo" src="/favicon.svg" alt="">Claude Wall</h1>
+  <span class="count" id="count"></span>
+  <span class="status-summary" id="status-summary"></span>
+  <select id="group-filter"><option value="">All</option></select>
+  <div class="sys-metrics offline" id="sys-metrics" title="System usage — CPU / RAM / Storage / Network">
+    <span class="sys-stat" id="sys-cpu"><span class="sys-ic">CPU</span><span class="sys-bar"><i></i></span><span class="sys-val">–</span></span>
+    <span class="sys-stat" id="sys-mem"><span class="sys-ic">RAM</span><span class="sys-bar"><i></i></span><span class="sys-val">–</span></span>
+    <span class="sys-stat" id="sys-disk"><span class="sys-ic">SSD</span><span class="sys-bar"><i></i></span><span class="sys-val">–</span></span>
+    <span class="sys-stat sys-net" id="sys-net"><span class="sys-ic">NET</span><span class="sys-val">↓– ↑–</span></span>
+  </div>
+  <input type="text" id="search" placeholder="Filter…">
+  <button class="refresh-btn" id="notif-btn" onclick="toggleNotifs()">🔔</button>
+  <a href="/finance.html" class="refresh-btn" style="text-decoration:none">💰</a>
+  <div style="position:relative;display:inline-block">
+    <button class="refresh-btn" id="header-settings-btn">⚙</button>
+    <div id="header-settings" style="display:none;position:absolute;right:0;top:100%;background:var(--bg-raised);border:1px solid var(--border);border-radius:6px;padding:6px 0;z-index:100;min-width:160px;box-shadow:0 4px 12px rgba(0,0,0,0.3)">
+      <div style="padding:4px 12px;font-size:10px;color:var(--text-muted);font-weight:600">Tile header elements</div>
+      <label class="hdr-toggle" data-key="tile-num"><input type="checkbox" checked> Tile number</label>
+      <label class="hdr-toggle" data-key="session"><input type="checkbox" checked> Session</label>
+      <label class="hdr-toggle" data-key="dir"><input type="checkbox" checked> Directory</label>
+      <label class="hdr-toggle" data-key="branch"><input type="checkbox" checked> Branch</label>
+      <label class="hdr-toggle" data-key="pane-id"><input type="checkbox" checked> Pane ID</label>
+      <label class="hdr-toggle" data-key="perm-mode"><input type="checkbox" checked> Permission mode</label>
+      <label class="hdr-toggle" data-key="status-label"><input type="checkbox" checked> Status label</label>
+    </div>
+  </div>
+  <button class="refresh-btn" onclick="location.reload()">↻</button>
+</header>
+<div id="min-strip" class="hidden">
+  <button id="min-toggle" title="Show/hide minimized panes">
+    <span id="min-caret">▸</span><span id="min-count">0</span> minimized
+  </button>
+  <div id="minimized-bar"></div>
+</div>
+<div id="main-container">
+  <div id="grid"></div>
+  <div id="side-panel">
+    <div class="panel-tabs">
+      <button class="panel-tab active" data-tab="approvals">Approvals <span class="badge" id="approval-count" style="display:none">0</span></button>
+      <button class="panel-tab" data-tab="pm">PM <span class="badge" id="pm-count" style="display:none">0</span></button>
+      <button class="panel-tab" data-tab="tasks">Sched <span class="badge" id="tasks-count" style="display:none">0</span></button>
+      <button class="panel-tab" data-tab="webhooks">Webhooks</button>
+    </div>
+    <div id="approvals-panel" class="panel-content active"></div>
+    <div id="pm-panel" class="panel-content"></div>
+    <div id="tasks-panel" class="panel-content"></div>
+    <div id="webhooks-panel" class="panel-content"></div>
+  </div>
+</div>
+<div class="panel-toggle" id="panel-toggle" title="Toggle panel">◀</div>
+
+<!-- Mastermind Chat Drawer -->
+<div id="mm-drawer" class="mm-drawer">
+  <div class="mm-header">
+    <span class="mm-title">🧠 Mastermind</span>
+    <select id="mm-model" class="mm-model-select">
+      <option value="haiku">Haiku</option>
+      <option value="sonnet">Sonnet</option>
+      <option value="opus">Opus</option>
+    </select>
+    <span class="mm-close" id="mm-close">✕</span>
+  </div>
+  <div class="mm-messages" id="mm-messages"></div>
+  <div class="mm-input-row">
+    <input type="text" id="mm-input" class="mm-input" placeholder="Ask the mastermind..." autocomplete="off">
+    <button class="mm-send" id="mm-send">→</button>
+  </div>
+</div>
+<button class="mm-trigger" id="mm-trigger" title="Mastermind (⌘M)">🧠</button>
+
+<!-- Command Palette -->
+<div id="cmd-overlay" class="cmd-overlay">
+  <div class="cmd-modal">
+    <input type="text" id="cmd-input" class="cmd-input" placeholder="Type a command or search tiles..." autocomplete="off" spellcheck="false">
+    <div id="cmd-results" class="cmd-results"></div>
+    <div class="cmd-footer">
+      <span>↑↓ navigate</span>
+      <span>↵ select</span>
+      <span>⌘↵ terminal</span>
+      <span>esc close</span>
+    </div>
+  </div>
+</div>
+
+<!-- Keyboard Shortcuts Help -->
+<div id="kbd-overlay" class="cmd-overlay">
+  <div class="cmd-modal kbd-modal">
+    <div class="kbd-title">⌨ Keyboard Shortcuts</div>
+    <div class="kbd-rows">
+      <div class="kbd-sec">Panes — work anywhere, even while typing in a pane</div>
+      <div class="kbd-row"><span>Focus pane 1–9</span><span class="kbd-keys"><kbd>⌃1</kbd><kbd>…</kbd><kbd>⌃9</kbd></span></div>
+      <div class="kbd-row"><span>Previous / next pane</span><span class="kbd-keys"><kbd>⌥←</kbd><kbd>⌥→</kbd></span></div>
+      <div class="kbd-row"><span>Pane above / below</span><span class="kbd-keys"><kbd>⌥↑</kbd><kbd>⌥↓</kbd></span></div>
+      <div class="kbd-row"><span>Open active pane in terminal</span><span class="kbd-keys"><kbd>⌃`</kbd></span></div>
+      <div class="kbd-row"><span>Expand / collapse active pane</span><span class="kbd-keys"><kbd>⌥Z</kbd></span></div>
+      <div class="kbd-row"><span>Minimize / restore active pane</span><span class="kbd-keys"><kbd>⌥M</kbd></span></div>
+      <div class="kbd-row"><span>Unfocus pane (enable plain keys)</span><span class="kbd-keys"><kbd>⇧Esc</kbd></span></div>
+      <div class="kbd-row"><span>Resize — drag any pane edge or corner</span><span class="kbd-keys"><kbd>drag</kbd></span></div>
+      <div class="kbd-row"><span>Reset to even grid — double-click an edge</span><span class="kbd-keys"><kbd>dbl-click</kbd></span></div>
+      <div class="kbd-sec">Plain keys — when not typing in a pane or input</div>
+      <div class="kbd-row"><span>Focus pane 1–9</span><span class="kbd-keys"><kbd>1</kbd><kbd>…</kbd><kbd>9</kbd></span></div>
+      <div class="kbd-row"><span>Switch panes (incl. minimized)</span><span class="kbd-keys"><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd></span></div>
+      <div class="kbd-row"><span>Open selected pane in terminal</span><span class="kbd-keys"><kbd>t</kbd></span></div>
+      <div class="kbd-row" style="opacity:.7"><span style="font-size:11px">…or <kbd style="font-size:10px">⌃`</kbd> while typing in a pane</span><span class="kbd-keys"></span></div>
+      <div class="kbd-row"><span>Focus selected pane (restores minimized)</span><span class="kbd-keys"><kbd>↵</kbd></span></div>
+      <div class="kbd-row"><span>This help</span><span class="kbd-keys"><kbd>?</kbd></span></div>
+      <div class="kbd-sec">Search (⌃F)</div>
+      <div class="kbd-row"><span>Select first match</span><span class="kbd-keys"><kbd>↵</kbd></span></div>
+      <div class="kbd-row"><span>Open first match in terminal</span><span class="kbd-keys"><kbd>⌘↵</kbd></span></div>
+      <div class="kbd-sec">Global</div>
+      <div class="kbd-row"><span>Command palette</span><span class="kbd-keys"><kbd>⌘K</kbd></span></div>
+      <div class="kbd-row"><span>Search panes</span><span class="kbd-keys"><kbd>⌃F</kbd></span></div>
+      <div class="kbd-row"><span>Mastermind chat</span><span class="kbd-keys"><kbd>⌘M</kbd></span></div>
+      <div class="kbd-row"><span>Keyboard shortcuts help</span><span class="kbd-keys"><kbd>⌃/</kbd></span></div>
+    </div>
+    <div class="cmd-footer">
+      <span>esc close</span>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ansi_up@5.2.1/ansi_up.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.4/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
+<script>
+// Escape text for innerHTML / attribute values. Pane, hook, task and webhook data
+// comes from agents and the file system, so never interpolate it raw.
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// Tile frames render once per animation frame, in three passes (read the
+// scroll positions, write the HTML, then scroll), so many tiles cost one
+// layout instead of two each. A hidden tab runs no animation frames, so it
+// renders nothing until it shows again, then only the newest frame.
+const renderQueue = new Set();
+let renderFrame = 0;
+function queueRender(r) {
+  renderQueue.add(r);
+  if (!renderFrame) renderFrame = requestAnimationFrame(flushRenders);
+}
+function flushRenders() {
+  renderFrame = 0;
+  const rs = [...renderQueue];
+  renderQueue.clear();
+  for (const r of rs) r.measure();
+  for (const r of rs) r.write();
+  for (const r of rs) r.scroll();
+}
+
+// pollVisible runs fn every ms while the page shows, and once when it shows
+// again. Hidden tabs made about 1.6 requests a second for nothing.
+function pollVisible(fn, ms) {
+  setInterval(() => { if (!document.hidden) fn(); }, ms);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) fn(); });
+}
+
+const grid = document.getElementById('grid');
+const countEl = document.getElementById('count');
+const tiles = new Map();
+
+let notifsEnabled = localStorage.getItem('cw-notifs') !== 'off';
+const notifBtn = document.getElementById('notif-btn');
+
+function updateNotifBtn() {
+  notifBtn.textContent = notifsEnabled ? '🔔' : '🔕';
+  notifBtn.title = notifsEnabled ? 'Notifications on' : 'Notifications off';
+}
+function toggleNotifs() {
+  notifsEnabled = !notifsEnabled;
+  localStorage.setItem('cw-notifs', notifsEnabled ? 'on' : 'off');
+  updateNotifBtn();
+  // Sync with server (controls OS notifications)
+  fetch('/api/notifications', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: notifsEnabled })
+  });
+}
+updateNotifBtn();
+
+if (notifsEnabled && 'Notification' in window && Notification.permission === 'default') {
+  Notification.requestPermission();
+}
+
+function notify(title, body) {
+  if (!notifsEnabled) return;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(title, { body });
+  }
+  playSound();
+}
+
+function playSound() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = 660; o.type = 'sine';
+    g.gain.value = 0.05;
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+    o.start(); o.stop(ctx.currentTime + 0.2);
+  } catch(e) {}
+}
+
+// Header element visibility settings
+const headerSettingsBtn = document.getElementById('header-settings-btn');
+const headerSettingsPanel = document.getElementById('header-settings');
+headerSettingsBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  headerSettingsPanel.style.display = headerSettingsPanel.style.display === 'none' ? '' : 'none';
+});
+document.addEventListener('click', () => { headerSettingsPanel.style.display = 'none'; });
+headerSettingsPanel.addEventListener('click', (e) => e.stopPropagation());
+
+// Load saved settings and apply
+const hdrSettings = JSON.parse(localStorage.getItem('cw-header-vis') || '{}');
+function applyHeaderVisibility() {
+  const style = document.getElementById('hdr-vis-style') || (() => {
+    const s = document.createElement('style');
+    s.id = 'hdr-vis-style';
+    document.head.appendChild(s);
+    return s;
+  })();
+  let css = '';
+  for (const [key, visible] of Object.entries(hdrSettings)) {
+    if (!visible) css += `.tile-header .${key} { display: none !important; }\n`;
+  }
+  // Also hide separators if both neighbors are hidden
+  if (!hdrSettings.session && !hdrSettings.dir) css += `.tile-header .sep:first-of-type { display: none !important; }\n`;
+  style.textContent = css;
+}
+headerSettingsPanel.querySelectorAll('.hdr-toggle').forEach(label => {
+  const key = label.dataset.key;
+  const cb = label.querySelector('input');
+  if (hdrSettings[key] === false) cb.checked = false;
+  cb.addEventListener('change', () => {
+    hdrSettings[key] = cb.checked;
+    localStorage.setItem('cw-header-vis', JSON.stringify(hdrSettings));
+    applyHeaderVisibility();
+  });
+});
+applyHeaderVisibility();
+
+function updateStatusSummary() {
+  let working = 0, perm = 0, idle = 0;
+  for (const [, state] of tiles) {
+    const s = state.tile.dataset.status;
+    if (s === 'working') working++;
+    else if (s === 'permission') perm++;
+    else idle++;
+  }
+  const parts = [];
+  if (working) parts.push(`<span class="s-working">${working} working</span>`);
+  if (perm) parts.push(`<span class="s-perm">${perm} perm</span>`);
+  if (idle) parts.push(`<span class="s-idle">${idle} idle</span>`);
+  const html = parts.join(' <span style="color:var(--text-muted)">│</span> ') || '<span class="s-idle">no agents</span>';
+  if (html !== lastSummaryHTML) document.getElementById('status-summary').innerHTML = lastSummaryHTML = html;
+}
+let lastSummaryHTML = '';
+pollVisible(updateStatusSummary, 1000);
+
+function getProjectGroup(dir) {
+  const parts = (dir || '').split('/').filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i].toUpperCase();
+    if (['PROJECTS', 'WORK', 'PERSONAL', 'DESKTOP'].includes(p) && i + 1 < parts.length) {
+      return parts[i + 1];
+    }
+  }
+  return parts.length >= 2 ? parts[parts.length - 2] : 'Other';
+}
+
+const groupFilter = document.getElementById('group-filter');
+let activeGroup = '';
+
+groupFilter.addEventListener('change', () => {
+  activeGroup = groupFilter.value;
+  applyGroupFilter();
+});
+
+function applyGroupFilter() {
+  for (const [, state] of tiles) {
+    if (state.tile.parentElement !== grid && !state.tile.classList.contains('minimized')) continue;
+    if (!activeGroup) {
+      state.tile.style.display = '';
+    } else {
+      const group = getProjectGroup(state.pane.dir || '');
+      state.tile.style.display = group === activeGroup ? '' : 'none';
+    }
+  }
+  updateGridLayout();
+}
+
+// Free-form layout: every visible tile is a rect {x,y,w,h} in 0..1 units of the grid.
+// Dragging an edge moves only the tiles that share that exact edge segment, so
+// resizing one window takes space from its neighbour and leaves the rest alone.
+let gridShape = { cols: 1, rows: 1, rects: [] };
+const layoutKey = (n) => `cw-rects-${n}`;
+const EPS = 1e-4;
+const near = (a, b) => Math.abs(a - b) < EPS;
+
+function defaultRects(n, cols, rows) {
+  return Array.from({ length: n }, (_, i) => {
+    const col = i % cols, row = Math.floor(i / cols);
+    const span = i === n - 1 ? cols - col : 1; // last tile fills the rest of its row
+    return { x: col / cols, y: row / rows, w: span / cols, h: 1 / rows };
+  });
+}
+
+function loadRects(n, cols, rows) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(layoutKey(n)) || 'null');
+    if (Array.isArray(saved) && saved.length === n &&
+        saved.every(r => r && r.w > 0 && r.h > 0 && r.x >= -EPS && r.y >= -EPS)) return saved;
+  } catch (e) {}
+  return defaultRects(n, cols, rows);
+}
+
+function placeTiles(tiles) {
+  tiles.forEach((t, i) => {
+    const r = gridShape.rects[i];
+    t.style.setProperty('--x', r.x); t.style.setProperty('--y', r.y);
+    t.style.setProperty('--w', r.w); t.style.setProperty('--h', r.h);
+    t.classList.toggle('no-w', r.x <= EPS);
+    t.classList.toggle('no-n', r.y <= EPS);
+    t.classList.toggle('no-e', r.x + r.w >= 1 - EPS);
+    t.classList.toggle('no-s', r.y + r.h >= 1 - EPS);
+  });
+}
+
+function updateGridLayout() {
+  const tiles = visibleGridTiles();
+  const n = tiles.length;
+  if (n === 0) return;
+  const cols = Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  gridShape = { cols, rows, rects: loadRects(n, cols, rows) };
+  placeTiles(tiles);
+}
+
+// Tiles on the far side of `coord` (along axis) whose edges line up and overlap —
+// the closure of edge segments that must move together to avoid gaps/overlap.
+function edgeGroups(rects, start, side, axis) {
+  const [p, s, q, t] = axis === 'x' ? ['x', 'w', 'y', 'h'] : ['y', 'h', 'x', 'w'];
+  const r0 = rects[start];
+  const coord = side === 'end' ? r0[p] + r0[s] : r0[p];
+  const before = new Set(), after = new Set(); // before = tiles ending at coord
+  (side === 'end' ? before : after).add(start);
+  const overlaps = (a, b) => a[q] < b[q] + b[t] - EPS && b[q] < a[q] + a[t] - EPS;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    rects.forEach((r, i) => {
+      if (before.has(i) || after.has(i)) return;
+      if (near(r[p] + r[s], coord) && [...after].some(j => overlaps(r, rects[j]))) { before.add(i); grew = true; }
+      else if (near(r[p], coord) && [...before].some(j => overlaps(r, rects[j]))) { after.add(i); grew = true; }
+    });
+  }
+  return { coord, before: [...before], after: [...after], p, s };
+}
+
+grid.addEventListener('pointerdown', (e) => {
+  const handle = e.target.closest('.rz');
+  if (!handle || e.button !== 0) return;
+  const tile = handle.closest('.tile');
+  if (!tile || tile.parentElement !== grid) return;
+  e.preventDefault(); e.stopPropagation();
+
+  const tilesArr = visibleGridTiles();
+  const idx = tilesArr.indexOf(tile);
+  if (idx < 0) return;
+  const dir = handle.dataset.rz;
+  const start = gridShape.rects.map(r => ({ ...r }));
+  const r0 = start[idx];
+  const groups = [];
+  if (dir.includes('e') && r0.x + r0.w < 1 - EPS) groups.push(edgeGroups(start, idx, 'end', 'x'));
+  if (dir.includes('w') && r0.x > EPS) groups.push(edgeGroups(start, idx, 'start', 'x'));
+  if (dir.includes('s') && r0.y + r0.h < 1 - EPS) groups.push(edgeGroups(start, idx, 'end', 'y'));
+  if (dir.includes('n') && r0.y > EPS) groups.push(edgeGroups(start, idx, 'start', 'y'));
+  if (!groups.length) return;
+
+  const gb = grid.getBoundingClientRect();
+  const usable = { x: gb.width - 9, y: gb.height - 9 };
+  const minFrac = { x: 160 / usable.x, y: 90 / usable.y };
+
+  const x0 = e.clientX, y0 = e.clientY;
+  handle.classList.add('dragging');
+  handle.setPointerCapture(e.pointerId);
+  const hasX = groups.some(g => g.p === 'x'), hasY = groups.some(g => g.p === 'y');
+  const bothCls = (dir === 'ne' || dir === 'sw') ? 'rz-both-alt' : 'rz-both';
+  document.body.classList.add('grid-resizing', hasX && hasY ? bothCls : hasX ? 'rz-col' : 'rz-row');
+
+  let raf = 0, lastX = x0, lastY = y0;
+  const onMove = (ev) => {
+    lastX = ev.clientX; lastY = ev.clientY;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const rects = start.map(r => ({ ...r }));
+      for (const g of groups) {
+        const { p, s, coord } = g;
+        const min = minFrac[p];
+        const delta = (p === 'x' ? lastX - x0 : lastY - y0) / usable[p];
+        let lo = -Infinity, hi = Infinity;
+        g.before.forEach(i => { lo = Math.max(lo, start[i][p] + Math.min(min, start[i][s] / 2)); });
+        g.after.forEach(i => { hi = Math.min(hi, start[i][p] + start[i][s] - Math.min(min, start[i][s] / 2)); });
+        const c = Math.max(lo, Math.min(hi, coord + delta));
+        g.before.forEach(i => { rects[i][s] = c - start[i][p]; });
+        g.after.forEach(i => { rects[i][s] = start[i][p] + start[i][s] - c; rects[i][p] = c; });
+      }
+      gridShape.rects = rects;
+      placeTiles(tilesArr);
+    });
+  };
+  const onUp = () => {
+    handle.removeEventListener('pointermove', onMove);
+    handle.removeEventListener('pointerup', onUp);
+    handle.removeEventListener('pointercancel', onUp);
+    handle.classList.remove('dragging');
+    document.body.classList.remove('grid-resizing', 'rz-both', 'rz-both-alt', 'rz-col', 'rz-row');
+    localStorage.setItem(layoutKey(tilesArr.length), JSON.stringify(gridShape.rects));
+  };
+  handle.addEventListener('pointermove', onMove);
+  handle.addEventListener('pointerup', onUp);
+  handle.addEventListener('pointercancel', onUp);
+});
+
+// Double-click any resize handle — back to an even grid
+grid.addEventListener('dblclick', (e) => {
+  if (!e.target.closest('.rz')) return;
+  e.stopPropagation();
+  localStorage.removeItem(layoutKey(visibleGridTiles().length));
+  updateGridLayout();
+});
+// Keep the tile's own click handler (focus/select) from firing after a drag
+grid.addEventListener('click', (e) => { if (e.target.closest('.rz')) e.stopPropagation(); }, true);
+
+function updateGrid() {
+  countEl.textContent = `${tiles.size} instances`;
+  updateStatusSummary();
+
+  // Update group filter dropdown
+  const groups = new Map();
+  for (const [, state] of tiles) {
+    const group = getProjectGroup(state.pane.dir || '');
+    groups.set(group, (groups.get(group) || 0) + 1);
+  }
+  const currentVal = groupFilter.value;
+  groupFilter.innerHTML = '<option value="">All groups</option>';
+  for (const [group, count] of [...groups.entries()].sort()) {
+    const opt = document.createElement('option');
+    opt.value = group;
+    opt.textContent = `${group} (${count})`;
+    groupFilter.appendChild(opt);
+  }
+  groupFilter.value = currentVal;
+
+  applyGroupFilter();
+}
+
+// agent → [name, glyph] for the tile badge
+const AGENT_BADGE = { claude: ['Claude', '✳'], codex: ['Codex', '◇'], opencode: ['OpenCode', '▣'], pi: ['Pi', 'π'], agy: ['Antigravity', 'Λ'] };
+let tileCounter = 0;
+function createTile(pane) {
+  const index = tileCounter++;
+  const tile = document.createElement('div');
+  tile.className = 'tile';
+  tile.id = `tile-${pane.target}`;
+  tile.dataset.status = 'idle';
+
+  tile.innerHTML = `
+    <div class="tile-header">
+      <span class="status-dot connecting"></span>
+      <span class="tile-num">${index + 1}</span>
+      <span class="agent-badge ${AGENT_BADGE[pane.agent] ? pane.agent : 'claude'}" title="${(AGENT_BADGE[pane.agent] || AGENT_BADGE.claude)[0]}">${(AGENT_BADGE[pane.agent] || AGENT_BADGE.claude)[1]}</span>
+      <span class="session">🖥 ${esc(pane.session || '?')}</span>
+      <span class="sep">·</span>
+      <span class="dir">📂 ${esc(pane.dirName || '?')}</span>
+      <span class="sep">·</span>
+      <span class="branch">🌿 ${esc(pane.branch || '-')}</span>
+      <span class="pane-id">${pane.target.split('.')[1] ? ':' + esc(pane.target.split(':')[1]) : ''}</span>
+      <span class="spacer"></span>
+      <span class="pm-badge" style="display:none" title="Claude Code tasks"></span>
+      <span class="sched-badge" style="display:none" title="Scheduled task active"></span>
+      <span class="perm-mode" title="Permission mode (Shift+Tab to cycle)"></span>
+      <span class="status-label idle"></span>
+      <span class="goto-btn" title="Open in terminal">↗</span>
+      <span class="min-btn" title="Minimize">▁</span>
+      <span class="more-wrap">
+        <span class="more-btn" title="More options">⋯</span>
+        <div class="more-menu" style="display:none">
+          <div class="more-menu-item zoom-toggle">⤢ Expand</div>
+          <div class="more-menu-item blur-toggle">◉ Blur content</div>
+          <div class="more-menu-sep"></div>
+          <div class="more-menu-item font-row"><span class="font-down">A−</span><span class="font-label">Font</span><span class="font-up">A+</span></div>
+          <div class="more-menu-item pane-info">${esc(pane.cols || '?')}col · ${esc(pane.target)}</div>
+        </div>
+      </span>
+    </div>
+    <div class="tile-body" tabindex="0">
+      <pre class="history"></pre>
+      <pre class="live"></pre>
+    </div>
+    <div class="drop-overlay"><span class="drop-icon">📎</span><span class="drop-text"></span></div>
+    <div class="tile-fab scroll-fab" title="Scroll to bottom">↓</div>
+    <div class="tile-fab mic-fab" title="Voice input">🎤</div>
+    <div class="tile-close" title="Close session (Ctrl+C×2)">✕</div>
+    ${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(d =>
+      `<div class="rz rz-${d}" data-rz="${d}" title="Drag to resize · double-click to reset"></div>`).join('')}
+  `;
+  grid.appendChild(tile);
+
+  const body = tile.querySelector('.tile-body');
+  const historyPre = tile.querySelector('.history');
+  const livePre = tile.querySelector('.live');
+  const statusDot = tile.querySelector('.status-dot');
+  const statusLabel = tile.querySelector('.status-label');
+  const schedBadge = tile.querySelector('.sched-badge');
+  const permModeBadge = tile.querySelector('.perm-mode');
+  const ansi = new AnsiUp();
+  ansi.use_classes = true;
+  // Strip OSC 8 hyperlinks: \x1b]8;params;url ST display_text \x1b]8;; ST
+  // Keep only the display text between the opening and closing markers
+  // ST = \x1b\\ or \x07 (BEL)
+  const stripOSC = (text) => text.replace(/\x1b\]8;[^]*?(?:\x1b\\|\x07)(.*?)\x1b\]8;[^]*?(?:\x1b\\|\x07)/g, '$1').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+  const renderAnsi = (text) => ansi.ansi_to_html(stripOSC(text)).replace(/^@@HRULE@@$/gm, '<span class="hrule"></span>');
+
+  // Scroll-to-bottom FAB
+  const scrollFab = tile.querySelector('.scroll-fab');
+  const closeFab = tile.querySelector('.tile-close');
+  const micFab = tile.querySelector('.mic-fab');
+
+  scrollFab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    body.scrollTop = body.scrollHeight;
+  });
+
+  // Show/hide scroll FAB based on scroll position
+  body.addEventListener('scroll', () => {
+    const atBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 30;
+    scrollFab.classList.toggle('hidden', atBottom);
+  });
+
+  // Drag-and-drop files onto tile.
+  // Simple approach: dragover keeps overlay visible via timer, no counter needed.
+  let dragTimer = null;
+  const dropText = tile.querySelector('.drop-text');
+  tile.addEventListener('dragenter', (e) => e.preventDefault()); // Chrome needs this for valid drop target
+  tile.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (tile.classList.contains('minimized')) { e.dataTransfer.dropEffect = 'none'; return; }
+    e.dataTransfer.dropEffect = 'copy';
+    const n = e.dataTransfer.items ? e.dataTransfer.items.length : 0;
+    dropText.textContent = n > 1 ? 'Drop files here' : 'Drop file here';
+    tile.classList.add('drag-over');
+    clearTimeout(dragTimer);
+    dragTimer = setTimeout(() => tile.classList.remove('drag-over'), 80);
+  });
+  tile.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (tile.classList.contains('minimized')) return;
+    tile.classList.remove('drag-over');
+    clearTimeout(dragTimer);
+    const files = e.dataTransfer.files;
+    const items = e.dataTransfer.items;
+    // Collect names from items (includes folders which have no size)
+    const entries = [];
+    if (items) {
+      for (const item of items) {
+        const entry = item.getAsEntry?.() ?? item.webkitGetAsEntry?.() ?? null;
+        entries.push(entry);
+      }
+    }
+    if (!files.length && !entries.length) return;
+    // Try to resolve real paths via filesystem search, fall back to upload
+    const paths = [];
+    for (let i = 0; i < Math.max(files.length, entries.length); i++) {
+      const file = files[i];
+      const entry = entries[i];
+      const name = entry ? entry.name : (file ? file.name : null);
+      if (!name) continue;
+      // Try filesystem resolve (mdfind on macOS, locate/find on Linux)
+      try {
+        const size = (file && !entry?.isDirectory) ? file.size : 0;
+        const lastMod = file ? file.lastModified : 0;
+        const res = await fetch(`/api/resolve-path?name=${encodeURIComponent(name)}&size=${size}&lastModified=${lastMod}`);
+        const data = await res.json();
+        if (data.path) { paths.push(data.path); continue; }
+      } catch (err) { console.debug('Path resolve failed, trying upload:', err); }
+      // Fallback: upload (only works for files, not folders)
+      if (file && !(entry && entry.isDirectory)) {
+        const form = new FormData();
+        form.append('file', file);
+        try {
+          const res = await fetch('/api/upload', { method: 'POST', body: form });
+          const data = await res.json();
+          if (data.path) paths.push(data.path);
+        } catch (err) { console.error('Drop upload failed:', err); }
+      }
+    }
+    if (paths.length) {
+      await fetch(`/api/send/${pane.target}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: paths.map(p => p.includes(' ') ? `"${p}"` : p).join(' ') })
+      });
+    }
+  });
+
+  // Close session: send Ctrl+C twice, then remove tile after delay
+  closeFab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!confirm(`Close Claude session in ${pane.session}/${pane.dirName}?`)) return;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'input', data: '\x03' }));
+      setTimeout(() => {
+        ws.send(JSON.stringify({ type: 'input', data: '\x03' }));
+      }, 200);
+    }
+    // Remove tile after giving Claude time to exit
+    setTimeout(() => removeTile(pane.target), 2000);
+  });
+
+  const gotoBtn = tile.querySelector('.goto-btn');
+  gotoBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    fetch(`/api/goto/${pane.target}`);
+  });
+
+  // Voice input (Web Speech API) — mic FAB in tile body
+  let recognition = null;
+  micFab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+      alert('Speech recognition not supported in this browser');
+      return;
+    }
+
+    if (recognition) {
+      recognition.stop();
+      return;
+    }
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    recognition = new SR();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'en-US';
+
+    micFab.classList.add('recording');
+    let lastSentLen = 0;
+    let silenceTimer = null;
+    const resetSilence = () => {
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => { if (recognition) recognition.stop(); }, 3000);
+    };
+    resetSilence();
+
+    recognition.onresult = (event) => {
+      // Build full transcript from all results
+      let final = '', interim = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const text = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          final += text;
+        } else {
+          interim += text;
+        }
+      }
+      const full = final + interim;
+      // Send only the new characters (delta) so we don't re-type
+      if (full.length > lastSentLen && sendInput) {
+        const delta = full.slice(lastSentLen);
+        sendInput(delta);
+        lastSentLen = full.length;
+        resetSilence();
+      }
+    };
+
+    recognition.onerror = () => {
+      micFab.classList.remove('recording');
+      recognition = null;
+    };
+
+    recognition.onend = () => {
+      micFab.classList.remove('recording');
+      clearTimeout(silenceTimer);
+      recognition = null;
+    };
+
+    recognition.start();
+  });
+
+  // More menu (⋯ dropdown)
+  const moreBtn = tile.querySelector('.more-btn');
+  const moreMenu = tile.querySelector('.more-menu');
+  const blurToggle = tile.querySelector('.blur-toggle');
+  const zoomToggle = tile.querySelector('.zoom-toggle');
+
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = moreMenu.style.display === 'none';
+    // Close all other menus first
+    document.querySelectorAll('.more-menu').forEach(m => m.style.display = 'none');
+    moreMenu.style.display = open ? 'block' : 'none';
+  });
+  // Close menu on click outside (removed again by destroy)
+  const tileAbort = new AbortController();
+  document.addEventListener('click', () => { moreMenu.style.display = 'none'; }, { signal: tileAbort.signal });
+  moreMenu.addEventListener('click', (e) => e.stopPropagation());
+
+  const fontUp = tile.querySelector('.font-up');
+  const fontDown = tile.querySelector('.font-down');
+  let fontSize = parseFloat(getComputedStyle(body).fontSize);
+  fontUp.addEventListener('click', () => {
+    fontSize = Math.min(fontSize + 1, 24);
+    body.style.fontSize = fontSize + 'px';
+  });
+  fontDown.addEventListener('click', () => {
+    fontSize = Math.max(fontSize - 1, 6);
+    body.style.fontSize = fontSize + 'px';
+  });
+
+  blurToggle.addEventListener('click', () => {
+    tile.classList.toggle('blurred');
+    blurToggle.textContent = tile.classList.contains('blurred') ? '◎ Unblur' : '◉ Blur content';
+    moreMenu.style.display = 'none';
+  });
+
+  const minBtn = tile.querySelector('.min-btn');
+  const minBar = document.getElementById('minimized-bar');
+  function setMinimized(isMin) {
+    tile.classList.toggle('minimized', isMin);
+    minBtn.textContent = isMin ? '▔' : '▁';
+    if (isMin) {
+      minBar.insertBefore(tile, minBar.firstChild); // recent-closed first
+    } else {
+      grid.appendChild(tile);
+      // Flush pending render on un-minimize
+      if (pendingRender && lastContentData) {
+        livePre.innerHTML = renderAnsi(lastContentData);
+        pendingRender = false;
+      }
+      setTimeout(() => { body.scrollTop = body.scrollHeight; }, 100);
+    }
+    updateGrid();
+    updateMinStrip();
+    localStorage.setItem('cw-tile-' + pane.target, JSON.stringify({ minimized: isMin }));
+  }
+  minBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMinimized(!tile.classList.contains('minimized'));
+    sendHistoryMode();
+  });
+
+  zoomToggle.addEventListener('click', () => {
+    tile.classList.toggle('zoomed');
+    sendHistoryMode();
+    moreMenu.style.display = 'none';
+  });
+  function sendHistoryMode() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const on = (tile.classList.contains('zoomed') || tile.classList.contains('active')) && !tile.classList.contains('minimized');
+    ws.send(JSON.stringify({ type: 'history-mode', data: on ? 'on' : 'off' }));
+  }
+
+  tile.querySelector('.tile-header').addEventListener('dblclick', (e) => {
+    if (e.target.closest('.more-menu') || e.target.closest('.more-btn')) return;
+    tile.classList.toggle('zoomed'); sendHistoryMode();
+  });
+
+  tile.addEventListener('click', () => {
+    body.focus();
+    document.querySelectorAll('.tile').forEach(t => t.classList.remove('active'));
+    tile.classList.add('active');
+    notifyAllHistoryModes();
+  });
+
+
+  let ws = null;
+  let reconnectDelay = 500;
+  let reconnectTimer = null;
+  let closed = false; // set by destroy: never reconnect a removed tile
+  let wasAtBottom = true;
+  const liveRenderer = {
+    measure() { wasAtBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 30; },
+    write() { livePre.innerHTML = renderAnsi(lastContentData); },
+    scroll() { if (wasAtBottom) body.scrollTop = body.scrollHeight; },
+  };
+  let lastContentData = '';
+  let pendingRender = false;
+  let prevStatus = '';
+  let workingStartedAt = 0;
+  let idleTimer = null;
+
+  function setPermMode(mode) {
+    if (!mode) return;
+    const labels = { bypassPermissions: 'bypass', plan: 'plan', acceptEdits: 'edits', default: 'default' };
+    const cls = mode === 'bypassPermissions' ? 'mode-bypass' : mode === 'plan' ? 'mode-plan' : mode === 'acceptEdits' ? 'mode-edits' : 'mode-default';
+    permModeBadge.textContent = labels[mode] || mode;
+    permModeBadge.className = `perm-mode ${cls}`;
+  }
+
+  function applyStatus(status, activity) {
+    if (tile.dataset.status !== status) {
+      tile.dataset.status = status;
+      statusDot.className = `status-dot ${status}`;
+      statusLabel.className = `status-label ${status}`;
+      statusLabel.textContent = status === 'idle' ? '' : status;
+    }
+    if (status === prevStatus) return;
+    if (status === 'working') workingStartedAt = Date.now();
+    if (status === 'permission' && prevStatus !== 'permission') {
+      notify(`${pane.session} needs attention`, `${pane.dirName} — permission required`);
+    }
+    if (status === 'idle' && prevStatus === 'working' && (Date.now() - workingStartedAt) > 5000) {
+      notify(`${pane.session} finished`, `${pane.dirName} — task complete`);
+    }
+    prevStatus = status;
+  }
+
+  function setStatus(status, activity) {
+    // Permission is always urgent — apply immediately
+    if (status === 'permission') {
+      clearTimeout(idleTimer); idleTimer = null;
+      applyStatus(status, activity);
+      return;
+    }
+    // Entering working — apply immediately, cancel any pending idle
+    if (status === 'working') {
+      clearTimeout(idleTimer); idleTimer = null;
+      applyStatus(status, activity);
+      return;
+    }
+    // Leaving working → idle/error: delay to absorb rapid transitions
+    if (prevStatus === 'working' || idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { idleTimer = null; applyStatus(status, activity); }, 3000);
+      return;
+    }
+    applyStatus(status, activity);
+  }
+
+  function connect() {
+    if (closed) return;
+    statusDot.className = 'status-dot connecting';
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws/${pane.target}`);
+    ws.onopen = () => {
+      // setStatus skips an unchanged status, so the dot stayed on "connecting".
+      statusDot.className = `status-dot ${tile.dataset.status || 'idle'}`;
+      setStatus('idle');
+      reconnectDelay = 500;
+    };
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'history') {
+        const atBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 30;
+        const prevHeight = body.scrollHeight;
+        historyPre.innerHTML = renderAnsi(msg.data);
+        if (atBottom) {
+          body.scrollTop = body.scrollHeight;
+        } else {
+          // Preserve scroll position: adjust for height change from new scrollback
+          body.scrollTop += (body.scrollHeight - prevHeight);
+        }
+        if (msg.status) setStatus(msg.status, msg.activity);
+      } else if (msg.type === 'content') {
+        if (msg.data === lastContentData) {
+          if (msg.status) setStatus(msg.status, msg.activity);
+          return;
+        }
+        lastContentData = msg.data;
+        // Update status/badges even for invisible tiles, but skip expensive DOM render
+        if (msg.status) setStatus(msg.status, msg.activity);
+        if (msg.permissionMode) setPermMode(msg.permissionMode);
+        if (tile.classList.contains('minimized') || tile.style.display === 'none') {
+          pendingRender = true;
+          return;
+        }
+        queueRender(liveRenderer); // renders lastContentData in the next frame
+        // Show scheduled task badge — only update DOM when changed
+        if (msg.scheduled && msg.scheduled.length > 0) {
+          const t = msg.scheduled[0];
+          const badgeText = `⏱ ${t.attempts}/${t.maxAttempts}`;
+          if (schedBadge.textContent !== badgeText) {
+            schedBadge.style.display = '';
+            schedBadge.textContent = badgeText;
+            schedBadge.title = `Scheduled: ${t.command} (every ${t.intervalMin}m)`;
+          }
+        } else if (schedBadge.style.display !== 'none') {
+          schedBadge.style.display = 'none';
+        }
+      } else if (msg.type === 'status-update') {
+        if (msg.status) setStatus(msg.status, msg.activity);
+        if (msg.permissionMode) setPermMode(msg.permissionMode);
+      } else if (msg.type === 'status' && msg.data === 'disconnected') {
+        statusDot.className = 'status-dot disconnected';
+        statusLabel.textContent = 'offline';
+      }
+    };
+    ws.onclose = () => {
+      if (closed) return;
+      statusDot.className = 'status-dot disconnected';
+      // Jitter, so all tiles do not reconnect at the same moment after a restart.
+      const wait = reconnectDelay * (0.7 + Math.random() * 0.6);
+      reconnectTimer = setTimeout(() => { reconnectDelay = Math.min(reconnectDelay * 1.5, 10000); connect(); }, wait);
+    };
+    ws.onerror = () => ws.close();
+  }
+
+  body.addEventListener('keydown', (e) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    let data = '';
+    if (e.ctrlKey && !e.metaKey && e.key.length === 1) {
+      const code = e.key.toLowerCase().charCodeAt(0) - 96;
+      if (code > 0 && code < 27) { data = String.fromCharCode(code); e.preventDefault(); }
+    } else if (e.key.length === 1 && !e.metaKey) {
+      data = e.key; e.preventDefault();
+    } else {
+      switch (e.key) {
+        case 'Enter': data = '\r'; break;
+        case 'Backspace': data = '\x7f'; break;
+        case 'Tab': data = e.shiftKey ? '\x1b[Z' : '\t'; e.preventDefault(); break;
+        case 'Escape':
+          if (tile.classList.contains('zoomed')) { tile.classList.remove('zoomed'); sendHistoryMode(); return; }
+          data = '\x1b'; break;
+        case 'ArrowUp': data = '\x1b[A'; break;
+        case 'ArrowDown': data = '\x1b[B'; break;
+        case 'ArrowRight': data = '\x1b[C'; break;
+        case 'ArrowLeft': data = '\x1b[D'; break;
+        case 'PageUp': data = '\x1b[5~'; break;
+        case 'PageDown': data = '\x1b[6~'; break;
+        case 'Home': data = '\x1b[H'; break;
+        case 'End': data = '\x1b[F'; break;
+        case 'Delete': data = '\x1b[3~'; break;
+      }
+      if (data) e.preventDefault();
+    }
+    if (data) {
+      ws.send(JSON.stringify({ type: 'input', data }));
+      document.querySelectorAll('.tile').forEach(t => t.classList.remove('active'));
+      tile.classList.add('active');
+    }
+  });
+
+  body.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const text = e.clipboardData.getData('text');
+    if (text && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'input', data: text }));
+    }
+  });
+
+  const saved = JSON.parse(localStorage.getItem('cw-tile-' + pane.target) || '{}');
+  if (saved.minimized) requestAnimationFrame(() => setMinimized(true));
+
+  function sendInput(data) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'input', data }));
+      return true;
+    }
+    return false;
+  }
+
+  const state = { tile, connect, pane, sendInput, sendHistoryMode, destroy: () => {
+    closed = true;
+    renderQueue.delete(liveRenderer);
+    clearTimeout(reconnectTimer);
+    tileAbort.abort();
+    if (ws) { ws.onclose = null; ws.close(); }
+    tile.classList.add('removing');
+    setTimeout(() => tile.remove(), 300);
+  }};
+
+  connect();
+  return state;
+}
+
+function removeTile(target) {
+  const state = tiles.get(target);
+  if (state) { state.destroy(); tiles.delete(target); updateGrid(); }
+}
+
+async function refreshPaneList() {
+  try {
+    const res = await fetch('/api/panes');
+    const panes = await res.json();
+    const currentTargets = new Set(panes.map(p => p.target));
+    for (const pane of panes) {
+      if (!tiles.has(pane.target)) { tiles.set(pane.target, createTile(pane)); updateGrid(); }
+    }
+    for (const [target] of tiles) {
+      if (!currentTargets.has(target)) removeTile(target);
+    }
+  } catch (e) {}
+}
+
+async function init() {
+  const res = await fetch('/api/panes');
+  const panes = await res.json();
+  for (const pane of panes) tiles.set(pane.target, createTile(pane));
+  updateGrid();
+
+  const savedOrder = JSON.parse(localStorage.getItem('cw-tile-order') || '[]');
+  if (savedOrder.length) {
+    const ordered = savedOrder.filter(t => tiles.has(t));
+    const remaining = Array.from(tiles.keys()).filter(t => !ordered.includes(t));
+    for (const target of [...ordered, ...remaining]) {
+      const s = tiles.get(target);
+      if (s) grid.appendChild(s.tile);
+    }
+    updateGridLayout();
+  }
+
+  Sortable.create(grid, {
+    animation: 200,
+    handle: '.tile-header',
+    ghostClass: 'tile-ghost',
+    onChange: () => updateGridLayout(), // tiles are absolutely placed by slot — re-place on each swap
+    onEnd: () => {
+      localStorage.setItem('cw-tile-order', JSON.stringify(
+        Array.from(grid.children).map(t => t.id.replace('tile-', ''))
+      ));
+      updateGridLayout();
+    }
+  });
+
+  pollVisible(refreshPaneList, 5000);
+}
+
+const searchInput = document.getElementById('search');
+searchInput.addEventListener('input', () => {
+  const q = searchInput.value.toLowerCase();
+  for (const [, state] of tiles) {
+    const text = state.tile.querySelector('.tile-header').textContent.toLowerCase();
+    state.tile.style.display = (!q || text.includes(q)) ? '' : 'none';
+  }
+  updateGridLayout();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'f') { e.preventDefault(); searchInput.focus(); searchInput.select(); }
+});
+searchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { searchInput.value = ''; searchInput.dispatchEvent(new Event('input')); searchInput.blur(); }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const first = navTiles()[0];
+    if (!first) return;
+    if (e.metaKey || e.ctrlKey) {
+      // ⌘↵ — open first match in terminal directly
+      fetch(`/api/goto/${first.id.replace('tile-', '')}`);
+    } else {
+      // ↵ — select first match, leave search so plain keys (t, Enter, hjkl) work
+      selectTileEl(first, false);
+      searchInput.blur();
+    }
+  }
+});
+
+// Notify all tiles of focus/zoom/minimize changes so history mode stays in sync
+function notifyAllHistoryModes() {
+  for (const [, s] of tiles) s.sendHistoryMode();
+}
+
+// ── Minimized-pane strip (collapse / expand) ──
+function updateMinStrip() {
+  const strip = document.getElementById('min-strip');
+  const bar = document.getElementById('minimized-bar');
+  const n = bar.children.length;
+  document.getElementById('min-count').textContent = n;
+  strip.classList.toggle('hidden', n === 0);
+}
+(function () {
+  const strip = document.getElementById('min-strip');
+  if (localStorage.getItem('cw-min-expanded') === '1') strip.classList.add('expanded');
+  document.getElementById('min-toggle').addEventListener('click', () => {
+    const exp = strip.classList.toggle('expanded');
+    localStorage.setItem('cw-min-expanded', exp ? '1' : '0');
+  });
+})();
+
+// ── Keyboard navigation ──
+function selectTileEl(tile, focusBody = true) {
+  if (!tile) return;
+  // Only restore a minimized tile when we intend to type in it —
+  // plain-key browsing (focusBody=false) selects it in place without restoring
+  if (focusBody && tile.classList.contains('minimized')) tile.querySelector('.min-btn').click();
+  document.querySelectorAll('.tile').forEach(t => t.classList.remove('active'));
+  tile.classList.add('active');
+  if (focusBody) tile.querySelector('.tile-body').focus();
+  notifyAllHistoryModes();
+  tile.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+let cycleIndex = -1;
+function focusTileByIndex(idx, focusBody = true) {
+  const arr = Array.from(tiles.values());
+  if (idx >= 0 && idx < arr.length) {
+    selectTileEl(arr[idx].tile, focusBody);
+    cycleIndex = idx;
+  }
+}
+
+// Visible tiles in visual (DOM) order — excludes minimized and search-hidden
+function visibleGridTiles() {
+  return Array.from(grid.querySelectorAll('.tile')).filter(t => t.style.display !== 'none');
+}
+
+// Navigation order: grid tiles first, then minimized-bar tiles (still selectable for `t`/Enter)
+function navTiles() {
+  const minimized = Array.from(document.getElementById('minimized-bar').querySelectorAll('.tile'))
+    .filter(t => t.style.display !== 'none');
+  return visibleGridTiles().concat(minimized);
+}
+
+function gridColCount() {
+  return Math.max(gridShape.cols, 1);
+}
+
+function moveFocus(delta, focusBody = true) {
+  // Typing-mode switch (⌥arrows) stays among open panes; plain-key browse includes minimized
+  const arr = focusBody ? visibleGridTiles() : navTiles();
+  if (!arr.length) return;
+  const active = document.querySelector('.tile.active');
+  let idx = arr.indexOf(active);
+  if (idx === -1) { selectTileEl(arr[0], focusBody); return; }
+  // Carry expand state across so you can flip through panes while expanded
+  const wasZoomed = active.classList.contains('zoomed');
+  const next = arr[(idx + (delta % arr.length) + arr.length) % arr.length];
+  if (wasZoomed && next !== active) {
+    active.classList.remove('zoomed');
+    next.classList.add('zoomed');
+  }
+  selectTileEl(next, focusBody);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && !e.metaKey && e.key >= '1' && e.key <= '9') {
+    e.preventDefault(); focusTileByIndex(parseInt(e.key) - 1); return;
+  }
+  if (e.ctrlKey && e.key === 'Tab') {
+    e.preventDefault();
+    const count = tiles.size;
+    if (!count) return;
+    cycleIndex = e.shiftKey ? (cycleIndex - 1 + count) % count : (cycleIndex + 1) % count;
+    focusTileByIndex(cycleIndex);
+  }
+});
+
+// ── Keyboard shortcuts (capture phase — work even while typing in a pane) ──
+const kbdOverlay = document.getElementById('kbd-overlay');
+kbdOverlay.addEventListener('click', (e) => { if (e.target === kbdOverlay) kbdOverlay.classList.remove('open'); });
+
+function isFormField(el) {
+  return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+}
+
+document.addEventListener('keydown', (e) => {
+  // Esc closes help overlay
+  if (kbdOverlay.classList.contains('open') && e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation();
+    kbdOverlay.classList.remove('open');
+    return;
+  }
+  // Ctrl+/ toggles help anywhere
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
+    e.preventDefault(); e.stopPropagation();
+    kbdOverlay.classList.toggle('open');
+    return;
+  }
+  // Don't steal keys from text inputs (⌥← is word-jump there)
+  if (isFormField(e.target)) return;
+
+  // ⌥+Arrows — switch pane, works while typing in a pane
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    switch (e.key) {
+      case 'ArrowLeft':  e.preventDefault(); e.stopPropagation(); moveFocus(-1); return;
+      case 'ArrowRight': e.preventDefault(); e.stopPropagation(); moveFocus(1); return;
+      case 'ArrowUp':    e.preventDefault(); e.stopPropagation(); moveFocus(-gridColCount()); return;
+      case 'ArrowDown':  e.preventDefault(); e.stopPropagation(); moveFocus(gridColCount()); return;
+    }
+    // Letters via e.code — on macOS ⌥+letter types a special char in e.key
+    const active = document.querySelector('.tile.active');
+    if (e.code === 'KeyZ') { // ⌥Z — expand/collapse active pane
+      e.preventDefault(); e.stopPropagation();
+      if (active) {
+        active.classList.toggle('zoomed');
+        notifyAllHistoryModes();
+        active.querySelector('.tile-body').focus();
+      }
+      return;
+    }
+    if (e.code === 'KeyM') { // ⌥M — minimize/restore active pane
+      e.preventDefault(); e.stopPropagation();
+      if (active) active.querySelector('.min-btn').click();
+      return;
+    }
+  }
+
+  // ⌃` — open active pane in terminal (VS Code's terminal key; AeroSpace ignores Ctrl)
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote') {
+    e.preventDefault(); e.stopPropagation();
+    const active = document.querySelector('.tile.active');
+    if (active) fetch(`/api/goto/${active.id.replace('tile-', '')}`);
+    return;
+  }
+
+  // ⇧Esc — unfocus pane so plain-key navigation works
+  if (e.shiftKey && e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    return;
+  }
+
+  // ── Plain keys — only when NOT typing in a pane ──
+  if (e.target.closest && e.target.closest('.tile-body')) return;
+  if (e.key === '?') { e.preventDefault(); kbdOverlay.classList.toggle('open'); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (kbdOverlay.classList.contains('open')) return;
+  if (e.key >= '1' && e.key <= '9') { e.preventDefault(); focusTileByIndex(parseInt(e.key) - 1, false); return; }
+  switch (e.key) {
+    case 'h': e.preventDefault(); moveFocus(-1, false); return;
+    case 'l': e.preventDefault(); moveFocus(1, false); return;
+    case 'k': e.preventDefault(); moveFocus(-gridColCount(), false); return;
+    case 'j': e.preventDefault(); moveFocus(gridColCount(), false); return;
+    case 't': { // open selected pane in terminal
+      e.preventDefault();
+      const active = document.querySelector('.tile.active');
+      if (active) fetch(`/api/goto/${active.id.replace('tile-', '')}`);
+      return;
+    }
+    case 'Enter': { // focus selected pane to start typing (restores if minimized)
+      const active = document.querySelector('.tile.active');
+      if (active) {
+        e.preventDefault();
+        if (active.classList.contains('minimized')) active.querySelector('.min-btn').click();
+        active.querySelector('.tile-body').focus();
+      }
+      return;
+    }
+  }
+}, true);
+
+// ── Focus tile by target ──
+function focusTileByTarget(target) {
+  if (!target) return;
+  const state = tiles.get(target);
+  if (!state) return;
+  selectTileEl(state.tile);
+}
+
+// ── Side Panel: Tabs ──
+document.querySelectorAll('.panel-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.panel-tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.panel-content').forEach(c => c.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById(tab.dataset.tab + '-panel').classList.add('active');
+  });
+});
+
+// Toggle panel
+const sidePanel = document.getElementById('side-panel');
+const panelToggle = document.getElementById('panel-toggle');
+panelToggle.addEventListener('click', () => {
+  sidePanel.classList.toggle('collapsed');
+  panelToggle.textContent = sidePanel.classList.contains('collapsed') ? '▶' : '◀';
+});
+
+// ── Activity Feed ──
+const approvalsPanel = document.getElementById('approvals-panel');
+const approvalCountBadge = document.getElementById('approval-count');
+
+let lastApprovalsText = null;
+async function refreshApprovals() {
+  try {
+    const res = await fetch('/api/approvals');
+    // A rebuild cleared the "Other..." answer while you typed it: only
+    // rebuild when the approvals changed.
+    const text = await res.text();
+    if (text === lastApprovalsText) return;
+    lastApprovalsText = text;
+    const pending = JSON.parse(text);
+    if (!pending || !pending.length) {
+      approvalsPanel.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12px;">No pending approvals</div>';
+      approvalCountBadge.style.display = 'none';
+      return;
+    }
+
+    approvalCountBadge.style.display = 'inline-block';
+    approvalCountBadge.textContent = pending.length;
+    approvalsPanel.innerHTML = '';
+
+    for (const p of pending) {
+      // Look up full pane info from tiles
+      const tileState = tiles.get(p.target);
+      const paneInfo = tileState ? tileState.pane : null;
+      const session = paneInfo ? paneInfo.session : (p.session || '?');
+      const dirName = paneInfo ? paneInfo.dirName : (p.dirName || '?');
+      const branch = paneInfo ? paneInfo.branch : (p.branch || '');
+
+      const el = document.createElement('div');
+      el.className = 'approval-item';
+
+      // Check if this is an AskUserQuestion with options
+      let questions = null;
+      if (p.toolInput) {
+        try { questions = (typeof p.toolInput === 'string' ? JSON.parse(p.toolInput) : p.toolInput).questions; } catch(e) {}
+      }
+      const isQuestion = questions && questions.length > 0 && questions[0].options;
+      const q = isQuestion ? questions[0] : null;
+
+      let actionsHtml;
+      if (isQuestion) {
+        const optBtns = q.options.map((o, i) =>
+          `<button class="approval-btn approve opt-btn" data-idx="${i+1}" title="${esc(o.description || '')}" style="width:100%;text-align:left">${esc(o.label)} <span style="color:var(--text-muted);font-size:9px;margin-left:4px">${esc(o.description || '')}</span></button>`
+        ).join('');
+        actionsHtml = `
+          <div class="approval-activity">❓ ${esc(q.question)}</div>
+          <div class="approval-actions" style="flex-direction:column">
+            ${optBtns}
+            <div style="display:flex;gap:6px;margin-top:4px">
+              <input type="text" class="other-input" placeholder="Other..." style="flex:1;padding:4px 8px;font-size:11px;background:var(--bg-raised);border:1px solid var(--border);border-radius:4px;color:var(--text);outline:none;display:none">
+              <button class="approval-btn approve other-toggle" style="font-size:10px">Other...</button>
+              <button class="approval-btn deny">✕ Deny</button>
+              <button class="approval-btn focus-btn">⎘ Focus</button>
+            </div>
+          </div>
+        `;
+      } else {
+        actionsHtml = `
+          <div class="approval-activity">${esc(p.activity || p.toolName || 'Permission needed')}</div>
+          <div class="approval-actions">
+            <button class="approval-btn approve">✓ Yes</button>
+            <button class="approval-btn approve-always">✓ Always</button>
+            <button class="approval-btn deny">✕ No</button>
+            <button class="approval-btn focus-btn">⎘ Focus</button>
+          </div>
+        `;
+      }
+
+      el.innerHTML = `
+        <div class="approval-header">
+          <span class="approval-session">${esc(session)}</span>
+          <span style="color:var(--text-secondary);font-size:10px">📂 ${esc(dirName)}</span>
+          ${branch ? `<span style="color:#a78bfa;font-size:10px;font-family:var(--font-mono)">🌿 ${esc(branch)}</span>` : ''}
+        </div>
+        ${actionsHtml}
+      `;
+      function resolveApproval(input) {
+        const state = tiles.get(p.target);
+        if (state) state.sendInput(input);
+        fetch(`/api/approvals/clear/${p.target}`);
+        el.remove();
+        setTimeout(refreshApprovals, 500);
+      }
+      if (isQuestion) {
+        // Option buttons: approve (1) then select option after delay
+        el.querySelectorAll('.opt-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const state = tiles.get(p.target);
+            if (state) {
+              // AskUserQuestion: option selection IS the approval — just send the number
+              state.sendInput(btn.dataset.idx);
+            }
+            fetch(`/api/approvals/clear/${p.target}`);
+            el.remove();
+            setTimeout(refreshApprovals, 500);
+          });
+        });
+        // Other toggle: show input, submit on Enter
+        const otherToggle = el.querySelector('.other-toggle');
+        const otherInput = el.querySelector('.other-input');
+        otherToggle.addEventListener('click', () => {
+          otherInput.style.display = otherInput.style.display === 'none' ? '' : 'none';
+          if (otherInput.style.display !== 'none') otherInput.focus();
+        });
+        otherInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && otherInput.value.trim()) {
+            const state = tiles.get(p.target);
+            if (state) {
+              state.sendInput('1'); // approve
+              // Select "Other" (last option + 1) then type the text
+              const otherIdx = String(q.options.length + 1);
+              setTimeout(() => { state.sendInput(otherIdx); }, 1500);
+              setTimeout(() => { sendTextToPane(p.target, otherInput.value.trim()); }, 2500);
+            }
+            fetch(`/api/approvals/clear/${p.target}`);
+            el.remove();
+            setTimeout(refreshApprovals, 500);
+          }
+        });
+      } else {
+        el.querySelector('.approve').addEventListener('click', () => resolveApproval('1'));
+        el.querySelector('.approve-always').addEventListener('click', () => resolveApproval('2'));
+      }
+      el.querySelector('.deny').addEventListener('click', () => resolveApproval('\x1b'));
+      el.querySelector('.focus-btn').addEventListener('click', () => {
+        focusTileByTarget(p.target);
+      });
+      approvalsPanel.appendChild(el);
+    }
+  } catch(e) {}
+}
+
+pollVisible(refreshApprovals, 2000);
+
+
+// ── Scheduled Tasks Panel ──
+const tasksPanel = document.getElementById('tasks-panel');
+const tasksCountBadge = document.getElementById('tasks-count');
+
+// Build the form once, separate from the task list
+function initTaskForm() {
+  const formHtml = `
+    <div class="task-form">
+      <div class="task-form-title">New Scheduled Task</div>
+      <select id="task-target">
+        <option value="">Select agent...</option>
+      </select>
+      <input type="text" id="task-command" placeholder="Command to send (e.g. /review-fix-loop 617)">
+      <div class="task-form-row">
+        <label style="flex:1;font-size:10px;color:var(--text-muted)">Every (min)<input type="number" id="task-interval" value="10" min="1" style="margin-top:2px"></label>
+        <label style="flex:1;font-size:10px;color:var(--text-muted)">Max runs<input type="number" id="task-max" value="5" min="1" style="margin-top:2px"></label>
+      </div>
+      <button onclick="createTask()">Create Task</button>
+    </div>
+    <div id="task-list"></div>
+  `;
+  tasksPanel.innerHTML = formHtml;
+}
+initTaskForm();
+
+// Update agent dropdown without resetting selection
+function updateTaskTargets() {
+  const sel = document.getElementById('task-target');
+  if (!sel) return;
+  const current = sel.value;
+  const options = ['<option value="">Select agent...</option>'];
+  for (const [t, s] of tiles) {
+    options.push(`<option value="${esc(t)}" ${t === current ? 'selected' : ''}>${esc(s.pane.session)} · ${esc(s.pane.dirName)}</option>`);
+  }
+  const html = options.join('');
+  if (html !== sel.dataset.html) { sel.innerHTML = html; sel.dataset.html = html; } // a rebuild closed an open dropdown
+}
+
+async function refreshTasks() {
+  try {
+    updateTaskTargets();
+    const res = await fetch('/api/scheduler');
+    const tasks = await res.json();
+
+    const active = (tasks || []).filter(t => t.status === 'running' || t.status === 'paused');
+    if (active.length > 0) {
+      tasksCountBadge.style.display = 'inline-block';
+      tasksCountBadge.textContent = active.length;
+    } else {
+      tasksCountBadge.style.display = 'none';
+    }
+
+    const listEl = document.getElementById('task-list');
+    if (!listEl) return;
+
+    if (!tasks || tasks.length === 0) {
+      listEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12px">No scheduled tasks</div>';
+      return;
+    }
+
+    tasks.sort((a, b) => {
+      const order = { running: 0, paused: 1, completed: 2, stopped: 3 };
+      return (order[a.status] || 9) - (order[b.status] || 9);
+    });
+
+    let html = '';
+    for (const t of tasks) {
+      const pane = tiles.get(t.target);
+      const name = pane ? `${pane.pane.session} · ${pane.pane.dirName}` : t.target;
+      const nextIn = t.status === 'running' && t.nextRunAt ? Math.max(0, Math.round((new Date(t.nextRunAt) - Date.now()) / 60000)) : null;
+
+      html += `<div class="task-item">
+        <div class="task-header">
+          <span class="task-target">${esc(name)}</span>
+          <span class="task-status ${esc(t.status)}">${esc(t.status)}</span>
+          <span style="margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--text-muted)">${t.attempts}/${t.maxAttempts}</span>
+        </div>
+        <div class="task-command">${esc(t.command)}</div>
+        <div class="task-meta">
+          <span>every ${t.intervalMin}m</span>
+          ${t.maxEmpty > 0 ? `<span>empty: ${t.emptyCount}/${t.maxEmpty}</span>` : ""}
+          ${nextIn !== null ? `<span>next: ${nextIn}m</span>` : ''}
+        </div>
+        <div class="task-actions">
+          ${t.status === 'running' ? `<button class="task-btn" data-task-id="${esc(t.id)}" data-task-action="pause">⏸ Pause</button>` : ''}
+          ${t.status === 'paused' ? `<button class="task-btn" data-task-id="${esc(t.id)}" data-task-action="resume">▶ Resume</button>` : ''}
+          ${t.status === 'running' || t.status === 'paused' ? `<button class="task-btn" data-task-id="${esc(t.id)}" data-task-action="stop">⏹ Stop</button>` : ''}
+          <button class="task-btn danger" data-task-id="${esc(t.id)}" data-task-action="delete">✕ Delete</button>
+        </div>
+      </div>`;
+    }
+    listEl.innerHTML = html;
+    listEl.querySelectorAll('[data-task-action]').forEach(btn => {
+      btn.addEventListener('click', () => taskAction(btn.dataset.taskId, btn.dataset.taskAction));
+    });
+  } catch(e) {}
+}
+
+async function createTask() {
+  const target = document.getElementById('task-target').value;
+  const command = document.getElementById('task-command').value;
+  const interval = parseInt(document.getElementById('task-interval').value) || 10;
+  const max = parseInt(document.getElementById('task-max').value) || 5;
+  if (!target || !command) { alert('Select agent and enter command'); return; }
+
+  await fetch('/api/scheduler/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target, command, intervalMin: interval, maxAttempts: max, maxEmpty: 0 })
+  });
+  // Clear form
+  document.getElementById('task-target').value = '';
+  document.getElementById('task-command').value = '';
+  refreshTasks();
+}
+
+async function taskAction(id, action) {
+  await fetch(`/api/scheduler/${id}/${action}`, { method: 'POST' });
+  refreshTasks();
+}
+
+pollVisible(refreshTasks, 3000);
+refreshTasks();
+
+// ── PM Panel (Claude Code Tasks) ──
+const pmPanel = document.getElementById('pm-panel');
+const pmCountBadge = document.getElementById('pm-count');
+let pmData = []; // cached for tile badge updates
+const pmExpanded = new Set(); // tracks which agent groups are expanded
+
+async function refreshPM() {
+  try {
+    const res = await fetch('/api/tasks');
+    pmData = await res.json() || [];
+
+    // Update PM badge count (total in-progress)
+    const totalActive = pmData.reduce((n, a) => n + a.summary.inProgress, 0);
+    const totalPending = pmData.reduce((n, a) => n + a.summary.pending, 0);
+    if (totalActive + totalPending > 0) {
+      pmCountBadge.style.display = 'inline-block';
+      pmCountBadge.textContent = totalActive + totalPending;
+    } else {
+      pmCountBadge.style.display = 'none';
+    }
+
+    // Update tile header badges
+    for (const agent of pmData) {
+      const state = tiles.get(agent.target);
+      if (!state) continue;
+      const badge = state.tile.querySelector('.pm-badge');
+      if (agent.summary.total === 0) { badge.style.display = 'none'; continue; }
+      const text = `<span class="pm-done">${agent.summary.completed}</span>/<span class="pm-active">${agent.summary.inProgress + agent.summary.pending + agent.summary.completed}</span>`;
+      if (badge.innerHTML !== text) {
+        badge.innerHTML = text;
+        badge.style.display = '';
+        badge.title = `${agent.summary.completed} done, ${agent.summary.inProgress} active, ${agent.summary.pending} pending`;
+      }
+    }
+
+    // Render side panel
+    renderPMPanel();
+  } catch(e) {}
+}
+
+function renderPMPanel() {
+  if (!pmData.length) {
+    pmPanel.innerHTML = '<div class="pm-empty">No Claude Code tasks found.<br><span style="font-size:10px;margin-top:4px;display:block">Tasks appear when agents use the task system.</span></div>';
+    return;
+  }
+
+  let html = '';
+  for (const agent of pmData) {
+    const pane = tiles.get(agent.target);
+    const name = pane ? `${pane.pane.session} · ${pane.pane.dirName}` : agent.target;
+    const s = agent.summary;
+    const pct = s.total > 0 ? Math.round(s.completed / s.total * 100) : 0;
+    const activePct = s.total > 0 ? Math.round(s.inProgress / s.total * 100) : 0;
+    const expanded = pmExpanded.has(agent.target);
+
+    html += `<div class="pm-agent-group">
+      <div class="pm-agent-header" data-pm-target="${esc(agent.target)}">
+        <span style="color:var(--text-muted)">${expanded ? '▾' : '▸'}</span>
+        <span>${esc(name)}</span>
+        <div class="pm-progress-bar"><div class="pm-bar-done" style="width:${pct}%"></div><div class="pm-bar-active" style="width:${activePct}%"></div></div>
+        <span class="pm-counts">${s.completed}/${s.total}</span>
+        <div class="pm-agent-actions">
+          <button class="pm-task-action pm-continue" data-pm-target="${esc(agent.target)}" title="Send /continue">▶</button>
+        </div>
+      </div>`;
+
+    if (expanded) {
+      html += '<div class="pm-task-list">';
+      // Sort: in_progress first, then pending, then completed
+      const sorted = [...agent.tasks].sort((a, b) => {
+        const order = { in_progress: 0, pending: 1, completed: 2 };
+        return (order[a.status] ?? 3) - (order[b.status] ?? 3);
+      });
+      for (const t of sorted) {
+        const icon = t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '●' : '○';
+        const iconColor = t.status === 'completed' ? 'var(--green)' : t.status === 'in_progress' ? 'var(--accent)' : 'var(--text-muted)';
+        const cls = t.status === 'in_progress' ? 'active-task' : '';
+        const canAssign = t.status === 'pending';
+        html += `<div class="pm-task">
+          <span class="pm-task-icon" style="color:${iconColor}">${icon}</span>
+          <span class="pm-task-subject ${cls}">${esc(t.subject)}</span>
+          ${canAssign ? `<button class="pm-task-action pm-work-on" data-pm-target="${esc(agent.target)}" data-task-id="${esc(t.id)}" data-subject="${esc(t.subject)}" title="Assign to agent">→</button>` : ''}
+        </div>`;
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+  }
+  pmPanel.innerHTML = html;
+  pmPanel.querySelectorAll('.pm-agent-header').forEach(h => {
+    h.addEventListener('click', () => pmToggle(h.dataset.pmTarget));
+  });
+  pmPanel.querySelectorAll('.pm-continue').forEach(btn => {
+    btn.addEventListener('click', (e) => { e.stopPropagation(); pmContinue(btn.dataset.pmTarget); });
+  });
+  pmPanel.querySelectorAll('.pm-work-on').forEach(btn => {
+    btn.addEventListener('click', () => pmWorkOn(btn.dataset.pmTarget, btn.dataset.taskId, btn.dataset.subject.replace(/`/g, "'")));
+  });
+}
+
+function pmToggle(target) {
+  if (pmExpanded.has(target)) pmExpanded.delete(target); else pmExpanded.add(target);
+  renderPMPanel();
+}
+
+async function pmContinue(target) {
+  await fetch(`/api/tasks/${target}/continue`, { method: 'POST' });
+}
+
+async function pmWorkOn(target, taskId, subject) {
+  await fetch(`/api/tasks/${target}/work-on`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskId, subject })
+  });
+}
+
+pollVisible(refreshPM, 5000);
+refreshPM();
+
+// ── Webhooks Panel ──
+const webhooksPanel = document.getElementById('webhooks-panel');
+let secretNames = []; // cached from API
+
+function secretOptions(fieldId, placeholder) {
+  const opts = secretNames.map(n => `<option value="$${esc(n)}">$${esc(n)}</option>`).join('');
+  return `<select id="${fieldId}-sel" onchange="whSecretPick('${fieldId}')" style="margin-bottom:0">
+    <option value="">Type value or pick secret...</option>${opts}
+  </select>
+  <input type="text" id="${fieldId}" placeholder="${placeholder}" style="margin-top:0">`;
+}
+
+function whSecretPick(fieldId) {
+  const sel = document.getElementById(fieldId + '-sel');
+  const inp = document.getElementById(fieldId);
+  if (sel.value) { inp.value = sel.value; inp.type = 'text'; }
+}
+
+function initWebhookForm() {
+  const urlField = secretNames.length > 0
+    ? secretOptions('wh-url', 'Paste value or use $SECRET_NAME')
+    : '<input type="text" id="wh-url" placeholder="URL or bot token">';
+  const chatField = secretNames.length > 0
+    ? secretOptions('wh-chatid', 'Chat ID or $SECRET_NAME')
+    : '<input type="text" id="wh-chatid" placeholder="Chat ID">';
+
+  webhooksPanel.innerHTML = `
+    <div class="wh-form">
+      <div class="wh-form-title">Add Webhook</div>
+      <select id="wh-type" onchange="whTypeChanged()">
+        <option value="telegram">Telegram</option>
+        <option value="slack">Slack</option>
+        <option value="discord">Discord</option>
+        <option value="generic">Generic (JSON)</option>
+      </select>
+      ${urlField}
+      <div id="wh-chatid-wrap">${chatField}</div>
+      <div class="wh-form-checks">
+        <label><input type="checkbox" value="permission" checked> permission</label>
+        <label><input type="checkbox" value="error" checked> error</label>
+        <label><input type="checkbox" value="stopped" checked> stopped</label>
+        <label><input type="checkbox" value="task_completed" checked> task_completed</label>
+      </div>
+      <button onclick="createWebhook()">Add Webhook</button>
+    </div>
+    <div id="wh-list"></div>
+    <div class="secrets-section">
+      <div class="secrets-title">Secrets <button class="secret-add-btn" onclick="document.getElementById('secret-add-row').style.display='flex'" style="font-size:9px;padding:2px 8px;background:var(--bg-raised);border:1px solid var(--border);border-radius:4px;color:var(--text-muted);cursor:pointer">+ Add</button></div>
+      <div id="secrets-list"></div>
+      <div class="secret-add" id="secret-add-row" style="display:none">
+        <input type="text" id="secret-name" placeholder="NAME">
+        <input type="password" id="secret-value" placeholder="value">
+        <button onclick="addSecret()">Save</button>
+      </div>
+    </div>
+  `;
+  whTypeChanged();
+}
+
+function whTypeChanged() {
+  const type = document.getElementById('wh-type')?.value;
+  const chatWrap = document.getElementById('wh-chatid-wrap');
+  const urlInput = document.getElementById('wh-url');
+  if (!chatWrap || !urlInput) return;
+  if (type === 'telegram') {
+    urlInput.placeholder = 'Bot token or $SECRET_NAME';
+    chatWrap.style.display = '';
+  } else {
+    urlInput.placeholder = type === 'slack' ? 'https://hooks.slack.com/...' : type === 'discord' ? 'https://discord.com/api/...' : 'https://...';
+    chatWrap.style.display = 'none';
+  }
+}
+
+async function refreshWebhooks() {
+  try {
+    const whRes = await fetch('/api/webhooks');
+    const hooks = await whRes.json();
+    let secData = { secrets: [], names: [] };
+    try { const secRes = await fetch('/api/secrets'); secData = await secRes.json(); } catch(e) {}
+    const prevNames = JSON.stringify(secretNames);
+    secretNames = secData.names || [];
+
+    // Re-render secrets list
+    const secretsList = document.getElementById('secrets-list');
+    if (secretsList) {
+      if (!secData.secrets || secData.secrets.length === 0) {
+        secretsList.innerHTML = '<div style="font-size:10px;color:var(--text-muted);padding:4px 0">No secrets stored</div>';
+      } else {
+        secretsList.innerHTML = secData.secrets.map(s =>
+          `<div class="secret-item"><span class="secret-name">$${esc(s.name)}</span><span class="secret-val">${esc(s.value)}</span><span class="secret-del" data-secret-name="${esc(s.name)}" title="Delete">✕</span></div>`
+        ).join('');
+        secretsList.querySelectorAll('.secret-del').forEach(del => {
+          del.addEventListener('click', () => deleteSecret(del.dataset.secretName));
+        });
+      }
+    }
+
+    // Rebuild form if secret names changed (updates dropdowns)
+    if (JSON.stringify(secretNames) !== prevNames) {
+      initWebhookForm();
+    }
+
+    // Render webhook list
+    const listEl = document.getElementById('wh-list');
+    if (!listEl) return;
+
+    if (!hooks || hooks.length === 0) {
+      listEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12px">No webhooks configured</div>';
+      return;
+    }
+
+    let html = '';
+    for (const wh of hooks) {
+      const disabledCls = wh.enabled ? '' : 'opacity:0.5';
+      const urlDisplay = wh.type === 'telegram'
+        ? `${wh.url.startsWith('$') ? wh.url : wh.url.substring(0,8)+'***'} · ${wh.chatId?.startsWith('$') ? wh.chatId : wh.chatId}`
+        : (wh.url.startsWith('$') ? wh.url : wh.url.substring(0, 40) + (wh.url.length > 40 ? '...' : ''));
+      html += `<div class="webhook-item" style="${disabledCls}">
+        <div class="webhook-header">
+          <span class="webhook-type ${esc(wh.type)}">${esc(wh.type)}</span>
+          <span style="font-family:var(--font-mono);font-size:10px;color:var(--text-muted)">${esc(urlDisplay)}</span>
+        </div>
+        <div class="webhook-events">${(wh.events || []).map(e => `<span>${esc(e)}</span>`).join('')}</div>
+        <div class="webhook-actions">
+          <button class="task-btn" data-wh-id="${esc(wh.id)}" data-wh-action="test">Test</button>
+          <button class="task-btn" data-wh-id="${esc(wh.id)}" data-wh-action="toggle">${wh.enabled ? 'Disable' : 'Enable'}</button>
+          <button class="task-btn danger" data-wh-id="${esc(wh.id)}" data-wh-action="delete">Delete</button>
+        </div>
+      </div>`;
+    }
+    listEl.innerHTML = html;
+    const whActions = { test: testWebhook, toggle: toggleWebhook, delete: deleteWebhook };
+    listEl.querySelectorAll('[data-wh-action]').forEach(btn => {
+      btn.addEventListener('click', () => whActions[btn.dataset.whAction](btn.dataset.whId));
+    });
+  } catch(e) {}
+}
+
+async function createWebhook() {
+  const url = document.getElementById('wh-url').value.trim();
+  const type = document.getElementById('wh-type').value;
+  const chatId = document.getElementById('wh-chatid')?.value?.trim() || '';
+  if (!url) { alert('Enter a URL, bot token, or select a secret'); return; }
+  if (type === 'telegram' && !chatId) { alert('Enter a chat ID or select a secret'); return; }
+
+  const events = [];
+  document.querySelectorAll('.wh-form-checks input[type="checkbox"]:checked').forEach(cb => events.push(cb.value));
+  if (events.length === 0) { alert('Select at least one event'); return; }
+
+  await fetch('/api/webhooks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, type, events, chatId })
+  });
+  document.getElementById('wh-url').value = '';
+  if (document.getElementById('wh-chatid')) document.getElementById('wh-chatid').value = '';
+  refreshWebhooks();
+}
+
+async function testWebhook(id) {
+  const res = await fetch(`/api/webhooks/test/${id}`, { method: 'POST' });
+  if (res.ok) alert('Test sent!'); else alert('Test failed');
+}
+
+async function toggleWebhook(id) {
+  await fetch(`/api/webhooks/toggle/${id}`, { method: 'POST' });
+  refreshWebhooks();
+}
+
+async function deleteWebhook(id) {
+  if (!confirm('Delete this webhook?')) return;
+  await fetch(`/api/webhooks/${id}`, { method: 'DELETE' });
+  refreshWebhooks();
+}
+
+async function addSecret() {
+  const name = document.getElementById('secret-name').value.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+  const value = document.getElementById('secret-value').value;
+  if (!name || !value) { alert('Enter name and value'); return; }
+  await fetch('/api/secrets', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({name, value}) });
+  document.getElementById('secret-name').value = '';
+  document.getElementById('secret-value').value = '';
+  document.getElementById('secret-add-row').style.display = 'none';
+  refreshWebhooks();
+}
+
+async function deleteSecret(name) {
+  if (!confirm(`Delete secret $${name}?`)) return;
+  await fetch(`/api/secrets/${name}`, { method: 'DELETE' });
+  refreshWebhooks();
+}
+
+initWebhookForm();
+pollVisible(refreshWebhooks, 5000);
+refreshWebhooks();
+
+// ── Command Palette ──
+const cmdOverlay = document.getElementById('cmd-overlay');
+const cmdInput = document.getElementById('cmd-input');
+const cmdResults = document.getElementById('cmd-results');
+let cmdIndex = 0;
+
+function getCommands(query) {
+  const q = query.toLowerCase().trim();
+  const items = [];
+
+  // Tile actions
+  const arr = Array.from(tiles.values());
+  items.push({ section: 'Jump to tile' });
+  arr.forEach((s, i) => {
+    const label = `${s.pane.session} · ${s.pane.dirName} · ${s.pane.branch}`;
+    if (!q || label.toLowerCase().includes(q)) {
+      items.push({
+        icon: '🖥', label, hint: s.pane.target, kbd: `⌃${i+1}`,
+        action: () => focusTileByIndex(i),
+        altAction: () => fetch(`/api/goto/${s.pane.target}`) // ⌘↵ — open in terminal
+      });
+    }
+  });
+
+  if (!q || 'zoom'.includes(q)) {
+    items.push({ section: 'Actions' });
+    items.push({
+      icon: '⤢', label: 'Zoom focused tile', kbd: 'dblclick',
+      action: () => {
+        const active = document.querySelector('.tile.active');
+        if (active) { active.classList.toggle('zoomed'); notifyAllHistoryModes(); }
+      }
+    });
+  }
+
+  if (!q || 'scroll'.includes(q)) {
+    items.push({
+      icon: '↓', label: 'Scroll all to bottom',
+      action: () => {
+        document.querySelectorAll('.tile-body').forEach(b => b.scrollTop = b.scrollHeight);
+      }
+    });
+  }
+
+  if (!q || 'goto terminal'.includes(q)) {
+    items.push({
+      icon: '↗', label: 'Open focused tile in terminal', kbd: '⌃`',
+      action: () => {
+        const active = document.querySelector('.tile.active');
+        if (active) {
+          const target = active.id.replace('tile-', '');
+          fetch(`/api/goto/${target}`);
+        }
+      }
+    });
+  }
+
+  if (!q || 'notification'.includes(q)) {
+    items.push({
+      icon: notifsEnabled ? '🔔' : '🔕', label: `Notifications: ${notifsEnabled ? 'ON' : 'OFF'} — toggle`,
+      action: () => toggleNotifs()
+    });
+  }
+
+  if (!q || 'refresh'.includes(q)) {
+    items.push({
+      icon: '↻', label: 'Refresh page',
+      action: () => location.reload()
+    });
+  }
+
+  if (!q || 'keyboard shortcuts help'.includes(q)) {
+    items.push({
+      icon: '⌨', label: 'Keyboard shortcuts', kbd: '⌃/',
+      action: () => document.getElementById('kbd-overlay').classList.add('open')
+    });
+  }
+
+  if (!q || 'send broadcast'.includes(q)) {
+    items.push({ section: 'Send to tiles' });
+    items.push({
+      icon: '📡', label: 'Send text to focused tile...',
+      action: () => {
+        const text = prompt('Text to send:');
+        if (!text) return;
+        const active = document.querySelector('.tile.active');
+        if (active) {
+          const target = active.id.replace('tile-', '');
+          const state = tiles.get(target);
+          if (state) state.sendInput(text + '\r');
+        }
+      }
+    });
+    items.push({
+      icon: '📢', label: 'Broadcast text to ALL tiles...',
+      action: () => {
+        const text = prompt('Text to broadcast to all Claude instances:');
+        if (!text) return;
+        for (const [, state] of tiles) {
+          state.sendInput(text + '\r');
+        }
+      }
+    });
+  }
+
+  return items;
+}
+
+let cmdRendered = []; // items by actionIdx, for modifier-aware Enter
+function renderCommands(query) {
+  const items = getCommands(query);
+  cmdResults.innerHTML = '';
+  cmdIndex = 0;
+  cmdRendered = [];
+  let actionIdx = 0;
+  items.forEach(item => {
+    if (item.section) {
+      const sec = document.createElement('div');
+      sec.className = 'cmd-section';
+      sec.textContent = item.section;
+      cmdResults.appendChild(sec);
+      return;
+    }
+    const el = document.createElement('div');
+    el.className = 'cmd-item' + (actionIdx === 0 ? ' active' : '');
+    el.dataset.idx = actionIdx;
+    el.innerHTML = `
+      <span class="cmd-icon">${item.icon || ''}</span>
+      <span class="cmd-label">${esc(item.label)}</span>
+      ${item.hint ? `<span class="cmd-hint">${esc(item.hint)}</span>` : ''}
+      ${item.kbd ? `<span class="cmd-kbd">${item.kbd}</span>` : ''}
+    `;
+    el.addEventListener('click', (ev) => { execCmd(item, ev.metaKey || ev.ctrlKey); });
+    el.addEventListener('mouseenter', () => {
+      cmdResults.querySelectorAll('.cmd-item').forEach(e => e.classList.remove('active'));
+      el.classList.add('active');
+      cmdIndex = parseInt(el.dataset.idx);
+    });
+    cmdResults.appendChild(el);
+    cmdRendered.push(item);
+    actionIdx++;
+  });
+}
+
+function execCmd(item, alt = false) {
+  closeCmd();
+  if (alt && item.altAction) { item.altAction(); return; }
+  if (item.action) item.action();
+}
+
+function openCmd() {
+  cmdOverlay.classList.add('open');
+  cmdInput.value = '';
+  renderCommands('');
+  cmdInput.focus();
+}
+
+function closeCmd() {
+  cmdOverlay.classList.remove('open');
+  cmdInput.blur();
+}
+
+cmdInput.addEventListener('input', () => renderCommands(cmdInput.value));
+cmdInput.addEventListener('keydown', (e) => {
+  const items = cmdResults.querySelectorAll('.cmd-item');
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    cmdIndex = Math.min(cmdIndex + 1, items.length - 1);
+    items.forEach((el, i) => el.classList.toggle('active', i === cmdIndex));
+    items[cmdIndex]?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    cmdIndex = Math.max(cmdIndex - 1, 0);
+    items.forEach((el, i) => el.classList.toggle('active', i === cmdIndex));
+    items[cmdIndex]?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const item = cmdRendered[cmdIndex];
+    if (item) execCmd(item, e.metaKey || e.ctrlKey);
+  } else if (e.key === 'Escape') {
+    closeCmd();
+  }
+});
+
+cmdOverlay.addEventListener('click', (e) => {
+  if (e.target === cmdOverlay) closeCmd();
+});
+
+// Cmd+K / Ctrl+K to open
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+    e.preventDefault();
+    if (cmdOverlay.classList.contains('open')) closeCmd();
+    else openCmd();
+  }
+});
+
+// ── System metrics (header) ──
+(function sysMetrics() {
+  const wrap = document.getElementById('sys-metrics');
+  if (!wrap) return;
+  const els = {
+    cpu: document.getElementById('sys-cpu'),
+    mem: document.getElementById('sys-mem'),
+    disk: document.getElementById('sys-disk'),
+    net: document.getElementById('sys-net'),
+  };
+  const fmtBytes = (b) => {
+    if (b > 1e9) return (b / 1e9).toFixed(1) + 'G';
+    if (b > 1e6) return (b / 1e6).toFixed(0) + 'M';
+    return (b / 1024).toFixed(0) + 'K';
+  };
+  const fmtRate = (bps) => {
+    if (bps >= 1e6) return (bps / 1e6).toFixed(1) + 'M';
+    if (bps >= 1e3) return (bps / 1e3).toFixed(0) + 'K';
+    return Math.round(bps) + 'B';
+  };
+  const setPct = (el, pct, label, tip) => {
+    pct = Math.max(0, Math.min(100, pct || 0));
+    el.classList.toggle('warn', pct >= 70 && pct < 90);
+    el.classList.toggle('crit', pct >= 90);
+    el.querySelector('.sys-val').textContent = label;
+    const bar = el.querySelector('.sys-bar > i');
+    if (bar) bar.style.width = pct + '%';
+    if (tip) el.title = tip;
+  };
+  let ws = null, delay = 800;
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws/system`);
+    ws.onopen = () => { delay = 800; wrap.classList.remove('offline'); };
+    ws.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      setPct(els.cpu, m.cpu, Math.round(m.cpu) + '%', `CPU ${Math.round(m.cpu)}% · ${m.ncpu} cores`);
+      setPct(els.mem, m.mem, Math.round(m.mem) + '%', `RAM ${fmtBytes(m.memUsed)}B / ${fmtBytes(m.memTotal)}B`);
+      setPct(els.disk, m.disk, Math.round(m.disk) + '%', `Disk ${fmtBytes(m.diskUsed)}B / ${fmtBytes(m.diskTotal)}B`);
+      els.net.querySelector('.sys-val').textContent = `↓${fmtRate(m.netDown)} ↑${fmtRate(m.netUp)}`;
+      els.net.title = `Network ↓${fmtRate(m.netDown)}/s ↑${fmtRate(m.netUp)}/s`;
+    };
+    ws.onclose = () => {
+      wrap.classList.add('offline');
+      setTimeout(connect, delay);
+      delay = Math.min(delay * 1.5, 10000);
+    };
+    ws.onerror = () => ws.close();
+  }
+  connect();
+})();
+
+// ── UI Commands (SSE from backend) ──
+const uiEvents = new EventSource('/api/ui/events');
+uiEvents.onmessage = (e) => {
+  try {
+    const cmd = JSON.parse(e.data);
+    if (cmd.action === 'ping') return;
+
+    const target = cmd.target;
+    switch (cmd.action) {
+      case 'focus':
+        focusTileByTarget(target);
+        break;
+      case 'zoom':
+        const zState = tiles.get(target);
+        if (zState) { zState.tile.classList.toggle('zoomed'); notifyAllHistoryModes(); }
+        break;
+      case 'minimize': {
+        const mState = tiles.get(target);
+        if (mState && !mState.tile.classList.contains('minimized')) {
+          mState.tile.querySelector('.min-btn').click();
+        }
+        break;
+      }
+      case 'restore': {
+        const rState = tiles.get(target);
+        if (rState && rState.tile.classList.contains('minimized')) {
+          rState.tile.querySelector('.min-btn').click();
+        }
+        break;
+      }
+      case 'scroll-bottom': {
+        const sState = tiles.get(target);
+        if (sState) sState.tile.querySelector('.tile-body').scrollTop = 999999;
+        break;
+      }
+    }
+  } catch(e) {}
+};
+
+// ── Mastermind Chat ──
+const mmDrawer = document.getElementById('mm-drawer');
+const mmMessages = document.getElementById('mm-messages');
+const mmInput = document.getElementById('mm-input');
+const mmSend = document.getElementById('mm-send');
+const mmTrigger = document.getElementById('mm-trigger');
+const mmClose = document.getElementById('mm-close');
+
+let mmWs = null;
+let mmCurrentMsg = null;
+let mmCurrentText = '';
+
+function mmToggle() {
+  mmDrawer.classList.toggle('open');
+  if (mmDrawer.classList.contains('open')) {
+    mmInput.focus();
+    if (!mmWs) mmConnect();
+  }
+}
+
+mmTrigger.addEventListener('click', mmToggle);
+mmClose.addEventListener('click', () => mmDrawer.classList.remove('open'));
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'm') {
+    e.preventDefault();
+    mmToggle();
+  }
+});
+
+function mmAddMsg(type, text) {
+  const el = document.createElement('div');
+  el.className = `mm-msg ${type}`;
+  el.textContent = text;
+  mmMessages.appendChild(el);
+  mmMessages.scrollTop = mmMessages.scrollHeight;
+  return el;
+}
+
+// Replies can quote agent output, so sanitize the rendered markdown;
+// without DOMPurify/marked (offline) show the raw text escaped instead.
+function mmRender(text) {
+  return window.DOMPurify && window.marked ? DOMPurify.sanitize(marked.parse(text)) : esc(text).replace(/\n/g, '<br>');
+}
+
+function mmConnect() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  mmWs = new WebSocket(`${proto}//${location.host}/ws/mastermind`);
+
+  mmWs.onopen = () => mmAddMsg('status', 'Connected to Mastermind');
+  mmWs.onclose = () => {
+    mmWs = null;
+    mmAddMsg('status', 'Disconnected');
+  };
+  mmWs.onerror = () => mmWs.close();
+
+  mmWs.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    switch (msg.type) {
+      case 'status':
+        mmAddMsg('status', msg.data === 'thinking' ? '🤔 Thinking...' : msg.data);
+        mmSend.disabled = true;
+        break;
+      case 'stream':
+        if (!mmCurrentMsg) {
+          mmCurrentMsg = mmAddMsg('assistant', '');
+          mmCurrentText = '';
+        }
+        mmCurrentText += msg.data;
+        mmCurrentMsg.innerHTML = mmRender(mmCurrentText);
+        mmMessages.scrollTop = mmMessages.scrollHeight;
+        break;
+      case 'tool':
+        mmAddMsg('tool', msg.data);
+        break;
+      case 'done':
+        // Final markdown render
+        if (mmCurrentMsg && mmCurrentText) {
+          mmCurrentMsg.innerHTML = mmRender(mmCurrentText);
+        }
+        mmCurrentMsg = null;
+        mmCurrentText = '';
+        mmSend.disabled = false;
+        if (msg.data && msg.data !== '0.0000') {
+          mmAddMsg('status', `Cost: $${msg.data}`);
+        }
+        break;
+      case 'error':
+        mmAddMsg('error', msg.data);
+        mmSend.disabled = false;
+        mmCurrentMsg = null;
+        break;
+    }
+  };
+}
+
+function mmSendMessage() {
+  const text = mmInput.value.trim();
+  if (!text || !mmWs || mmWs.readyState !== WebSocket.OPEN) return;
+
+  const model = document.getElementById('mm-model').value;
+  mmAddMsg('user', text);
+  mmWs.send(JSON.stringify({ text, model }));
+  mmInput.value = '';
+  mmSend.disabled = true;
+  mmCurrentMsg = null;
+}
+
+mmSend.addEventListener('click', mmSendMessage);
+mmInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    mmSendMessage();
+  }
+});
+
+init();
+</script>
+</body>
+</html>

@@ -92,7 +92,7 @@
   @media (min-width:560px) { .rm-card { border-radius:16px; } }
   .rm-title { font-size:16px; font-weight:700; }
   .rm-desc { font-size:12.5px; color:var(--muted); margin:5px 0 14px; line-height:1.4; }
-  .rm-seg { display:flex; gap:7px; margin-bottom:16px; }
+  .rm-seg { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:16px; }
   .rm-seg button { flex:1; padding:11px 6px; border-radius:10px; border:1px solid #2f3340;
     background:#20242e; color:var(--fg); font-size:13px; font-family:inherit; font-weight:600; }
   .rm-seg button.on { background:var(--accent); color:#0d0f14; border-color:var(--accent); }
@@ -156,6 +156,9 @@
         <button data-acct="claude">Claude</button>
         <button data-acct="claude-work">Claude · work</button>
         <button data-acct="codex">Codex</button>
+        <button data-acct="opencode">OpenCode</button>
+        <button data-acct="pi">Pi</button>
+        <button data-acct="agy">Antigravity</button>
       </div>
       <div class="rm-actions">
         <button id="rmCancel" class="rm-btn">Cancel</button>
@@ -170,6 +173,7 @@
   const ansi = new AnsiUp();
   const stripOSC = (t) => t.replace(/\x1b\]8;[^]*?(?:\x1b\\|\x07)(.*?)\x1b\]8;[^]*?(?:\x1b\\|\x07)/g,'$1').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'');
   const renderAnsi = (t) => ansi.ansi_to_html(stripOSC(t)).replace(/^@@HRULE@@$/gm,'<span class="hrule"></span>');
+  function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
   const term = document.getElementById('term');
   const historyPre = document.getElementById('history');
@@ -394,7 +398,7 @@
       // Always show the bar (so the +/✕ controls are reachable), even with one pane.
       panebar.hidden = panes.length === 0;
       const tabs = panes.map((p) =>
-        `<button class="ptab" data-t="${p.target}">${(p.label || '').replace(/[<>&"]/g, '')}<i>.${p.target.split('.').pop()}</i></button>`).join('');
+        `<button class="ptab" data-t="${esc(p.target)}">${esc(p.label || '')}<i>.${esc(p.target.split('.').pop())}</i></button>`).join('');
       const canKill = panes.length > 1; // never kill the last pane (would close the window)
       const ICON_ADD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>';
       const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
@@ -435,8 +439,9 @@
     try { list = await (await fetch('/api/panes/' + encodeURIComponent(t))).json(); } catch (_) {}
     const remain = (Array.isArray(list) ? list : []).filter((p) => p.target !== t);
     if (remain.length) {
-      // Prefer the agent pane (claude, then codex), else the active/first one.
-      const pick = remain.find((p) => p.label === 'claude') || remain.find((p) => p.label === 'codex')
+      // Prefer an agent pane (Claude first), else the active/first one.
+      const AGENTS = ['claude', 'codex', 'opencode', 'pi', 'agy'];
+      const pick = AGENTS.map((a) => remain.find((p) => p.label === a)).find(Boolean)
         || remain.find((p) => p.active) || remain[0];
       switchTo(pick.target);
     } else { panebar.hidden = true; const bk = document.getElementById('back'); if (bk) bk.click(); }
@@ -829,7 +834,8 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) acquireWake(); });
   acquireWake();
 
-  if (!target) { livePre.textContent = 'no ?target= given'; } else { connect(); loadPanes(); setInterval(loadPanes, 10000); }
+  if (!target) { livePre.textContent = 'no ?target= given'; } else { connect(); loadPanes(); setInterval(() => { if (!document.hidden) loadPanes(); }, 10000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPanes(); }); }
 </script>
 </body>
 </html>

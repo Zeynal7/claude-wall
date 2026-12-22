@@ -37,6 +37,19 @@ type tgChat struct {
 	ID int64 `json:"id"`
 }
 
+// tgClient has a timeout: the default client has none, and a stuck call
+// froze the approve/deny buttons in the poll loop.
+var tgClient = &http.Client{Timeout: 15 * time.Second}
+
+// tgPostDiscard posts and closes the body (http.Post with the response
+// thrown away leaked a connection every time).
+func tgPostDiscard(url, contentType string, body io.Reader) {
+	if resp, err := tgClient.Post(url, contentType, body); err == nil {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+}
+
 // ── Telegram Bot Poller ──
 
 type telegramBot struct {
@@ -45,6 +58,10 @@ type telegramBot struct {
 	chatID    string
 	offset    int
 	running   bool
+	// gen grows on each start/stop. A poller exits when it is not current:
+	// an old one could still be inside a 30 s getUpdates when the webhook
+	// was turned off and on, and then two pollers handled each update.
+	gen int
 
 	// Track which Telegram message ID maps to which pane target
 	msgToPaneMu sync.RWMutex
@@ -78,6 +95,7 @@ func (b *telegramBot) start() {
 		if b.running {
 			log.Println("[telegram] no credentials, stopping poller")
 			b.running = false
+			b.gen++
 		}
 		return
 	}
@@ -88,12 +106,10 @@ func (b *telegramBot) start() {
 
 	b.token = token
 	b.chatID = chatID
-
-	if !b.running {
-		b.running = true
-		go b.poll()
-		log.Println("[telegram] bot poller started")
-	}
+	b.running = true
+	b.gen++
+	go b.poll(b.gen)
+	log.Println("[telegram] bot poller started")
 }
 
 func findTelegramCredentials() (string, string) {
@@ -114,19 +130,19 @@ func findTelegramCredentials() (string, string) {
 	return "", ""
 }
 
-func (b *telegramBot) poll() {
+func (b *telegramBot) poll(gen int) {
 	client := &http.Client{Timeout: 35 * time.Second}
 
 	for {
 		b.mu.RLock()
-		if !b.running {
+		if !b.running || b.gen != gen {
 			b.mu.RUnlock()
 			return
 		}
-		token := b.token
+		token, offset := b.token, b.offset
 		b.mu.RUnlock()
 
-		url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?offset=%d&timeout=30", token, b.offset)
+		url := fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?offset=%d&timeout=30", token, offset)
 		resp, err := client.Get(url)
 		if err != nil {
 			time.Sleep(5 * time.Second)
@@ -146,13 +162,39 @@ func (b *telegramBot) poll() {
 		}
 
 		for _, update := range result.Result {
-			b.offset = update.UpdateID + 1
+			b.mu.Lock()
+			current := b.running && b.gen == gen
+			if current {
+				b.offset = update.UpdateID + 1
+			}
+			b.mu.Unlock()
+			if !current {
+				return // a newer poller owns the offset now
+			}
 			b.handleUpdate(update)
 		}
 	}
 }
 
 func (b *telegramBot) handleUpdate(update tgUpdate) {
+	// Bot names are public: act only on the configured chat, or anyone who
+	// finds the bot could list the agents and type into them.
+	b.mu.RLock()
+	want := b.chatID
+	b.mu.RUnlock()
+	var from int64
+	switch {
+	case update.CallbackQuery != nil && update.CallbackQuery.Message != nil:
+		from = update.CallbackQuery.Message.Chat.ID
+	case update.Message != nil:
+		from = update.Message.Chat.ID
+	default:
+		return
+	}
+	if want == "" || fmt.Sprintf("%d", from) != want {
+		log.Printf("[telegram] ignored an update from chat %d", from)
+		return
+	}
 	if update.CallbackQuery != nil {
 		b.handleCallback(update.CallbackQuery)
 		return
@@ -305,7 +347,7 @@ func (b *telegramBot) sendAgentList(chatID int64) {
 	token := b.token
 	b.mu.RUnlock()
 
-	http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
+	tgPostDiscard(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
 }
 
 // Handle pick callback from agent list
@@ -349,6 +391,12 @@ func (b *telegramBot) handleHookEvent(event hookEvent, whEvent string, whMsg str
 		// the PermissionRequest event handles these with proper buttons/options.
 		// Sending both would cause duplicate messages.
 		if event.EventName == "Notification" {
+			return
+		}
+		// The Yes/Always/No buttons type Claude Code's menu keys. OpenCode and
+		// Pi dialogs take other keys, so they get a plain notification.
+		if event.Agent != "" {
+			b.sendNotification(whMsg, target)
 			return
 		}
 
@@ -496,7 +544,7 @@ func (b *telegramBot) sendText(chatID int64, text string) {
 		"text":       text,
 		"parse_mode": "HTML",
 	})
-	http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
+	tgPostDiscard(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
 }
 
 func (b *telegramBot) sendTextReturn(text string) int {
@@ -510,7 +558,7 @@ func (b *telegramBot) sendTextReturn(text string) int {
 		"text":       text,
 		"parse_mode": "HTML",
 	})
-	resp, err := http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
+	resp, err := tgClient.Post(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
 	if err != nil {
 		return 0
 	}
@@ -538,7 +586,7 @@ func (b *telegramBot) sendWithKeyboard(text string, keyboard [][]map[string]stri
 		"parse_mode":   "HTML",
 		"reply_markup": map[string]interface{}{"inline_keyboard": keyboard},
 	})
-	resp, err := http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
+	resp, err := tgClient.Post(fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token), "application/json", strings.NewReader(string(payload)))
 	if err != nil {
 		return 0
 	}
@@ -563,7 +611,7 @@ func (b *telegramBot) answerCallback(callbackID string, text string) {
 		"callback_query_id": callbackID,
 		"text":              text,
 	})
-	http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/answerCallbackQuery", token), "application/json", strings.NewReader(string(payload)))
+	tgPostDiscard(fmt.Sprintf("https://api.telegram.org/bot%s/answerCallbackQuery", token), "application/json", strings.NewReader(string(payload)))
 }
 
 func (b *telegramBot) editMessage(chatID int64, messageID int, text string) {
@@ -577,5 +625,5 @@ func (b *telegramBot) editMessage(chatID int64, messageID int, text string) {
 		"text":       text,
 		"parse_mode": "HTML",
 	})
-	http.Post(fmt.Sprintf("https://api.telegram.org/bot%s/editMessageText", token), "application/json", strings.NewReader(string(payload)))
+	tgPostDiscard(fmt.Sprintf("https://api.telegram.org/bot%s/editMessageText", token), "application/json", strings.NewReader(string(payload)))
 }

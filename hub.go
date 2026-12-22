@@ -19,6 +19,7 @@ type captureHub struct {
 	subscribers      map[string][]chan paneUpdate // target → channels
 	latest           map[string]paneUpdate        // target → last update
 	termWorkingUntil map[string]time.Time         // target → debounce: stay "working" until this time
+	hot              sync.Map                     // target → time.Time: capture at full rate until then
 
 	// The tmux control-mode connection, when one is up. It is held here rather
 	// than as a local in run() for two reasons: shutdown has to be able to
@@ -92,7 +93,36 @@ func (h *captureHub) activitySnapshot() map[string]string {
 	return m
 }
 
+// touch keeps a pane at the full capture rate for a few seconds (a new
+// viewer, or keys typed into it), so the first frames are not delayed.
+func (h *captureHub) touch(target string) {
+	h.hot.Store(target, time.Now().Add(3*time.Second))
+}
+
+func (h *captureHub) isHot(target string, now time.Time) bool {
+	v, ok := h.hot.Load(target)
+	return ok && now.Before(v.(time.Time))
+}
+
+// offer queues u for a subscriber. When its buffer is full (a slow phone
+// link), it drops the OLDEST update, not the new one: dropping the new one
+// left the phone on an old screen once the pane went quiet.
+func offer(ch chan paneUpdate, u paneUpdate) {
+	for i := 0; i < 2; i++ {
+		select {
+		case ch <- u:
+			return
+		default:
+		}
+		select {
+		case <-ch:
+		default:
+		}
+	}
+}
+
 func (h *captureHub) subscribe(target string) chan paneUpdate {
+	h.touch(target)
 	ch := make(chan paneUpdate, 4)
 	h.mu.Lock()
 	h.subscribers[target] = append(h.subscribers[target], ch)
@@ -117,7 +147,9 @@ func (h *captureHub) unsubscribe(target string, ch chan paneUpdate) {
 	}
 	if len(h.subscribers[target]) == 0 {
 		delete(h.subscribers, target)
-		delete(h.termWorkingUntil, target)
+		// Nobody watches it now: a kept frame would give /api/summary an old
+		// status that wins over the hooks. (termWorkingUntil belongs to run.)
+		delete(h.latest, target)
 	}
 	h.mu.Unlock()
 	close(ch)
@@ -136,6 +168,16 @@ func (h *captureHub) run() {
 	var lastBatch time.Time
 
 	failCounts := map[string]int{}
+	// The last raw capture per pane. Most panes do not change between ticks;
+	// skip the regex work for them, but re-run it each second so the status
+	// timers (5 s working debounce, 120 s hook staleness) still expire.
+	type rawSeen struct {
+		raw      string
+		at       time.Time // last full processing
+		changed  time.Time // last time the capture differed
+		captured time.Time
+	}
+	seen := map[string]rawSeen{}
 
 	for range ticker.C {
 		h.mu.RLock()
@@ -145,11 +187,44 @@ func (h *captureHub) run() {
 		}
 		h.mu.RUnlock()
 
+		// Only this goroutine touches termWorkingUntil (resolveStatus runs
+		// without h.mu). Deleting from it in unsubscribe crashed the server
+		// with "concurrent map writes".
+		if len(h.termWorkingUntil) > len(targets) || len(seen) > len(targets) {
+			live := make(map[string]bool, len(targets))
+			for _, t := range targets {
+				live[t] = true
+			}
+			for t := range h.termWorkingUntil {
+				if !live[t] {
+					delete(h.termWorkingUntil, t)
+				}
+			}
+			for t := range seen {
+				if !live[t] {
+					delete(seen, t)
+				}
+			}
+		}
+
 		if len(targets) == 0 {
 			continue
 		}
 
-		toCapture := targets
+		// Idle panes (no change for 2 s, no new viewer or keys) are captured
+		// twice a second, not 25 times: tmux spent ~25% of a core on it.
+		now := time.Now()
+		toCapture := make([]string, 0, len(targets))
+		for _, t := range targets {
+			if s, ok := seen[t]; ok && now.Sub(s.changed) > 2*time.Second &&
+				now.Sub(s.captured) < 500*time.Millisecond && !h.isHot(t, now) {
+				continue
+			}
+			toCapture = append(toCapture, t)
+		}
+		if len(toCapture) == 0 {
+			continue
+		}
 
 		// Capture pane contents over whichever transport is up right now.
 		var captures map[string]string
@@ -187,16 +262,26 @@ func (h *captureHub) run() {
 					msg, _ := json.Marshal(map[string]string{"type": "status", "data": "disconnected"})
 					update := paneUpdate{Status: "disconnected", Full: false, Msg: msg}
 					for _, ch := range h.subscribers[target] {
-						select {
-						case ch <- update:
-						default:
-						}
+						offer(ch, update)
 					}
 					h.mu.Unlock()
 				}
 				continue
 			}
 			delete(failCounts, target)
+
+			s, ok := seen[target]
+			s.captured = time.Now()
+			if ok && s.raw == out {
+				if s.captured.Sub(s.at) < time.Second {
+					seen[target] = s
+					continue
+				}
+			} else {
+				s.raw, s.changed = out, s.captured
+			}
+			s.at = s.captured
+			seen[target] = s
 
 			// Strip trailing whitespace + truncate decorative lines
 			rawLines := strings.Split(out, "\n")
@@ -239,10 +324,7 @@ func (h *captureHub) run() {
 				update := paneUpdate{Status: status, Activity: activity, Full: true, Msg: msg, Msg_content: content}
 				h.latest[target] = update
 				for _, ch := range h.subscribers[target] {
-					select {
-					case ch <- update:
-					default:
-					}
+					offer(ch, update)
 				}
 			} else if status != prev.Status {
 				statusMsg := map[string]interface{}{
@@ -257,10 +339,7 @@ func (h *captureHub) run() {
 				update := paneUpdate{Status: status, Activity: activity, Full: false, Msg: msg, Msg_content: prev.Msg_content}
 				h.latest[target] = update
 				for _, ch := range h.subscribers[target] {
-					select {
-					case ch <- update:
-					default:
-					}
+					offer(ch, update)
 				}
 			}
 			h.mu.Unlock()
@@ -273,7 +352,14 @@ func (h *captureHub) run() {
 // Reduces subprocess count from N to 1 per tick.
 const captureSep = "@@CWSEP@@"
 
-func batchCapture(targets []string) map[string]string {
+func batchCapture(all []string) map[string]string {
+	// The targets go inside sh single quotes: drop any that could break out.
+	targets := make([]string, 0, len(all))
+	for _, t := range all {
+		if validTarget(t) {
+			targets = append(targets, t)
+		}
+	}
 	if len(targets) == 0 {
 		return nil
 	}
@@ -315,8 +401,8 @@ func (h *captureHub) resolveStatus(target, content string) (string, string, stri
 		if dir != "" {
 			hs := hooks.getStateForPane(target, dir)
 			if hs != nil {
-				// Stale working/error: if no hook event in 120s, fall through to terminal
-				if (hs.Status == "working" || hs.Status == "error") && time.Since(hs.UpdatedAt) > 120*time.Second {
+				// Stale working/error: no hook event in a while, so the terminal decides.
+				if !hs.current() {
 					// fall through to terminal parsing
 				} else {
 					// Hooks are authoritative for status; terminal is authoritative for permission mode
@@ -325,9 +411,10 @@ func (h *captureHub) resolveStatus(target, content string) (string, string, stri
 						mode = hs.PermissionMode
 					}
 					activity := hs.Activity
-					// While working, prefer the live spinner label ("Compacting… 1m 12s")
-					// — it carries the elapsed timer the hook activity lacks.
-					if hs.Status == "working" {
+					// While working, prefer Claude's live spinner label ("Compacting… 1m 12s")
+					// — it carries the elapsed timer the hook activity lacks. Pi's loader
+					// says only "Working", less than its plugin's activity.
+					if hs.Status == "working" && !agentReportsInOrder(hs.Agent) {
 						if _, spin := parseTerminalStatus(content); spin != "" {
 							activity = spin
 						}
@@ -377,6 +464,21 @@ var spinnerRe = regexp.MustCompile(
 // it so a bare "47%" in prose doesn't match. Group 1 = the percentage.
 var progressRe = regexp.MustCompile(`[\x{25b0}\x{25b1}][\x{25b0}\x{25b1}\s]*(\d{1,3})%`)
 
+// piLoaderRe matches Pi's busy line, a loader set in its separator rule:
+//   "── ⠼ Working ────────"
+// The rule on both sides keeps it from matching a braille spinner that a
+// command printed into a transcript. Group 1 = the loader text.
+var piLoaderRe = regexp.MustCompile(
+	`^[\x{2500}-\x{257f}]+\s+[\x{2801}-\x{28ff}]\s+(\p{Lu}[^\x{2500}-\x{257f}]{0,60}?)\s+[\x{2500}-\x{257f}]+$`)
+
+// agySpinnerRe matches Antigravity CLI's busy line, e.g.
+//   "⣯  Running command... 3s"
+//   "⠋  Thinking..."
+// Paired with agy's bottom "esc to cancel" footer so printed braille spinners
+// inside command output never false-fire. Group 1 = label, group 2 = elapsed.
+var agySpinnerRe = regexp.MustCompile(
+	`^[\x{2801}-\x{28ff}]\s+(\p{Lu}[^\n]{0,60}?)(?:\.\.\.|\x{2026})(?:\s+(\d+[hms](?:\s*\d+[ms])*))?$`)
+
 // spinnerActivity builds a short card label from the spinner verb + the leading
 // part of the parenthetical (the elapsed timer, before the first " · ").
 // e.g. verb="Compacting", paren="1m 12s · ↓ 3.1k tokens" → "Compacting… 1m 12s".
@@ -395,7 +497,8 @@ func spinnerActivity(verb, paren string) string {
 
 func parseTerminalStatus(content string) (string, string) {
 	lines := strings.Split(content, "\n")
-	pct := "" // progress-bar % seen below the spinner (compaction), if any
+	pct := ""      // progress-bar % seen below the spinner (compaction), if any
+	agyBusy := false // agy footer ("esc to cancel …") seen while a turn is running
 	checked := 0
 	for i := len(lines) - 1; i >= 0 && checked < 15; i-- {
 		plain := ansiRegex.ReplaceAllString(lines[i], "")
@@ -409,6 +512,12 @@ func parseTerminalStatus(content string) (string, string) {
 			continue
 		}
 		checked++
+		// Antigravity CLI shows "esc to cancel" on its bottom status bar only
+		// while a turn is running; scanning bottom-up sees it before the spinner.
+		if strings.HasPrefix(plain, "esc to cancel") {
+			agyBusy = true
+			continue
+		}
 		// Progress bar under the spinner (compaction). Scanned first going up,
 		// so pct is set by the time we reach the spinner line above it.
 		if m := progressRe.FindStringSubmatch(plain); m != nil {
@@ -425,10 +534,25 @@ func parseTerminalStatus(content string) (string, string) {
 			}
 			return "working", spinnerActivity(m[1], m[2])
 		}
+		if m := piLoaderRe.FindStringSubmatch(plain); m != nil {
+			return "working", strings.TrimRight(m[1], ".\u2026") + "\u2026"
+		}
+		if agyBusy {
+			if m := agySpinnerRe.FindStringSubmatch(plain); m != nil {
+				act := strings.TrimSpace(m[1]) + "\u2026"
+				if m[2] != "" {
+					act += " " + m[2]
+				}
+				return "working", act
+			}
+		}
 		// Tool actively running (e.g. "Bash Running\u2026")
 		if strings.HasSuffix(plain, "Running\u2026") || strings.HasSuffix(plain, "Running...") {
 			return "working", strings.TrimLeft(plain, "\u00b7\u2722\u2733\u2736\u273b\u273d\u2217\u23fa ")
 		}
+	}
+	if agyBusy {
+		return "working", "Working\u2026"
 	}
 	return "idle", ""
 }
@@ -468,8 +592,8 @@ func (h *captureHub) pushHookStatus(hs *hookStore) {
 			continue
 		}
 		hookState := hs.getStateForPane(target, dir)
-		if hookState == nil {
-			continue
+		if !hookState.current() {
+			continue // stale: the capture loop reads the terminal for this pane
 		}
 
 		prev := h.latest[target]
@@ -492,10 +616,7 @@ func (h *captureHub) pushHookStatus(hs *hookStore) {
 			}
 			h.latest[target] = update
 			for _, ch := range h.subscribers[target] {
-				select {
-				case ch <- update:
-				default:
-				}
+				offer(ch, update)
 			}
 		}
 	}
@@ -562,6 +683,9 @@ func (h *captureHub) watchControl(tc *tmuxControl) {
 				return // we asked for this
 			}
 			log.Println("[hub] control connection lost — batch capture until it is back")
+			// A stall (timeout) marks it dead but leaves `tmux -C attach`
+			// running, and each one stayed attached for good. End it.
+			go tc.stop()
 			go h.retryControl()
 			return
 		case <-ticker.C:

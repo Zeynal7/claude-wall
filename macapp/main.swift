@@ -53,6 +53,74 @@ func wallLogo(_ px: CGFloat) -> NSImage {
     img.unlockFocus()
     return img
 }
+
+// Claude 4-point orange star mark (matches web MARK.claude)
+func claudeMark(_ px: CGFloat) -> NSImage {
+    let s = px / 24.0
+    func P(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x * s, y: px - y * s) }
+    let img = NSImage(size: NSSize(width: px, height: px))
+    img.lockFocus()
+    let p = NSBezierPath()
+    p.move(to: P(12, 1.4))
+    p.curve(to: P(15.1, 9.3), controlPoint1: P(12.55, 6.1), controlPoint2: P(13.05, 7.9))
+    p.curve(to: P(22.6, 12), controlPoint1: P(16.5, 10.25), controlPoint2: P(18.4, 10.8))
+    p.curve(to: P(15.1, 14.7), controlPoint1: P(18.4, 13.2), controlPoint2: P(16.5, 13.75))
+    p.curve(to: P(12, 22.6), controlPoint1: P(13.05, 16.1), controlPoint2: P(12.55, 17.9))
+    p.curve(to: P(8.9, 14.7), controlPoint1: P(11.45, 17.9), controlPoint2: P(10.95, 16.1))
+    p.curve(to: P(1.4, 12), controlPoint1: P(7.5, 13.75), controlPoint2: P(5.6, 13.2))
+    p.curve(to: P(8.9, 9.3), controlPoint1: P(5.6, 10.8), controlPoint2: P(7.5, 10.25))
+    p.curve(to: P(12, 1.4), controlPoint1: P(10.95, 7.9), controlPoint2: P(11.45, 6.1))
+    p.close()
+    NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1).setFill()
+    p.fill()
+    img.unlockFocus()
+    img.isTemplate = false
+    return img
+}
+
+// Google Antigravity floating A-arch mark with 4-color gradient
+func antigravityMark(_ px: CGFloat) -> NSImage {
+    let s = px / 24.0
+    func P(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x * s, y: px - y * s) }
+    let img = NSImage(size: NSSize(width: px, height: px))
+    img.lockFocus()
+    let p = NSBezierPath()
+    p.move(to: P(12, 2.2))
+    p.curve(to: P(14.85, 4.25), controlPoint1: P(13.15, 2.2), controlPoint2: P(14.1, 2.88))
+    p.line(to: P(21.3, 16.35))
+    p.curve(to: P(19.65, 21.1), controlPoint1: P(22.4, 18.4), controlPoint2: P(21.55, 20.6))
+    p.curve(to: P(16.2, 19.55), controlPoint1: P(18.35, 21.45), controlPoint2: P(17.05, 20.85))
+    p.line(to: P(13.85, 15.95))
+    p.curve(to: P(10.15, 15.95), controlPoint1: P(13.0, 14.65), controlPoint2: P(11.0, 14.65))
+    p.line(to: P(7.8, 19.55))
+    p.curve(to: P(4.35, 21.1), controlPoint1: P(6.95, 20.85), controlPoint2: P(5.65, 21.45))
+    p.curve(to: P(2.7, 16.35), controlPoint1: P(2.45, 20.6), controlPoint2: P(1.6, 18.4))
+    p.line(to: P(9.15, 4.25))
+    p.curve(to: P(12, 2.2), controlPoint1: P(9.9, 2.88), controlPoint2: P(10.85, 2.2))
+    p.close()
+    let grad = NSGradient(colorsAndLocations:
+        (NSColor(srgbRed: 0.259, green: 0.522, blue: 0.957, alpha: 1), 0.0),
+        (NSColor(srgbRed: 0.204, green: 0.659, blue: 0.325, alpha: 1), 0.35),
+        (NSColor(srgbRed: 0.984, green: 0.737, blue: 0.016, alpha: 1), 0.70),
+        (NSColor(srgbRed: 0.918, green: 0.263, blue: 0.208, alpha: 1), 1.0)
+    )
+    grad?.draw(in: p, angle: 45)
+    img.unlockFocus()
+    img.isTemplate = false
+    return img
+}
+
+func makeIconView(_ img: NSImage?, size: CGFloat = 13, tint: NSColor? = nil) -> NSImageView? {
+    guard let img = img else { return nil }
+    let iv = NSImageView()
+    iv.image = img
+    iv.imageScaling = .scaleProportionallyDown
+    if let tint = tint { iv.contentTintColor = tint }
+    iv.translatesAutoresizingMaskIntoConstraints = false
+    iv.widthAnchor.constraint(equalToConstant: size).isActive = true
+    iv.heightAnchor.constraint(equalToConstant: size).isActive = true
+    return iv
+}
 func menubarGlyph() -> NSImage { wallLogo(18) }
 
 struct Pane: Decodable {
@@ -68,7 +136,7 @@ struct Summary: Decodable {
     let total: Int
     let working: Int
     let pending: Int
-    let stale: Int?
+    let recent: Int?   // stopped working less than 30 min ago
     let panes: [SummaryPane]
 }
 
@@ -88,10 +156,10 @@ struct Usage: Decodable {
     let workCaps: UsageCaps?
 }
 
-// real subscription usage from Claude's /api/oauth/usage (utilization 0..1 or 0..100)
+// real subscription usage from /api/limits (Claude + Google Gemini, utilization 0..100)
 struct LimWin: Decodable { let utilization: Double; let resets_at: String? }
 struct AccountLimits: Decodable { let five_hour: LimWin; let seven_day: LimWin }
-struct Limits: Decodable { let personal: AccountLimits?; let work: AccountLimits? }
+struct Limits: Decodable { let personal: AccountLimits?; let work: AccountLimits?; let gemini: AccountLimits? }
 
 // parse Claude's ISO8601 reset timestamps → short local labels
 func parseISO(_ s: String?) -> Date? {
@@ -125,8 +193,8 @@ func statusColor(_ s: String) -> NSColor {
     switch s {
     case "working":    return NSColor(calibratedRed: 0.28, green: 0.74, blue: 0.44, alpha: 1)
     case "permission": return NSColor(calibratedRed: 0.92, green: 0.30, blue: 0.34, alpha: 1)
-    case "stale":      return NSColor(calibratedRed: 0.96, green: 0.74, blue: 0.18, alpha: 1) // idle >30m
-    case "error":      return NSColor(calibratedRed: 0.95, green: 0.60, blue: 0.20, alpha: 1)
+    case "recent":     return NSColor(calibratedRed: 0.96, green: 0.65, blue: 0.26, alpha: 1) // orange #f5a742: stopped < 30 min ago
+    case "error":      return NSColor(calibratedRed: 0.92, green: 0.30, blue: 0.34, alpha: 1) // red, like waiting (orange now means recent)
     default:           return NSColor(calibratedWhite: 0.55, alpha: 1) // idle
     }
 }
@@ -138,12 +206,12 @@ final class ButtonView: NSView {
     private var startInWindow: NSPoint = .zero
     private var moved = false
 
-    var idle = 0, working = 0, pending = 0, stale = 0
+    var idle = 0, working = 0, pending = 0, recent = 0
     private lazy var logo: NSImage = wallLogo(48)
 
-    func setStatus(idle: Int, working: Int, pending: Int, stale: Int) {
-        if self.idle == idle && self.working == working && self.pending == pending && self.stale == stale { return }
-        self.idle = idle; self.working = working; self.pending = pending; self.stale = stale
+    func setStatus(idle: Int, working: Int, pending: Int, recent: Int) {
+        if self.idle == idle && self.working == working && self.pending == pending && self.recent == recent { return }
+        self.idle = idle; self.working = working; self.pending = pending; self.recent = recent
         needsDisplay = true
     }
 
@@ -168,11 +236,11 @@ final class ButtonView: NSView {
         logo.draw(in: bounds.insetBy(dx: 3, dy: 3), from: .zero, operation: .sourceOver, fraction: 1)
 
         let d: CGFloat = 19, pad: CGFloat = 1
-        // idle → top-left, working → top-right, permission → bottom-right, stale(>30m) → bottom-left
+        // idle → top-left, working → top-right, permission → bottom-right, recent (stopped < 30 min) → bottom-left
         badge(idle,    at: NSPoint(x: pad, y: bounds.maxY - d - pad), color: statusColor("idle"))
         badge(working, at: NSPoint(x: bounds.maxX - d - pad, y: bounds.maxY - d - pad), color: statusColor("working"))
         badge(pending, at: NSPoint(x: bounds.maxX - d - pad, y: pad), color: statusColor("permission"))
-        badge(stale,   at: NSPoint(x: pad, y: pad), color: statusColor("stale"))
+        badge(recent,  at: NSPoint(x: pad, y: pad), color: statusColor("recent"))
     }
     // register clicks even when the app/window isn't focused (no double-click needed)
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -227,7 +295,7 @@ final class PickerController: NSObject, NSTableViewDataSource, NSTableViewDelega
     let panel: PickerPanel
     let search = NSTextField()
     let table = NSTableView()
-    let filterSeg = NSSegmentedControl(labels: ["All", "Working", "Perm", "30m+", "Idle"],
+    let filterSeg = NSSegmentedControl(labels: ["All", "Working", "Perm", "Recent", "Idle"],
                                        trackingMode: .selectOne, target: nil, action: nil)
     let sortSeg = NSSegmentedControl(labels: ["Sort: Status", "Name"],
                                      trackingMode: .selectOne, target: nil, action: nil)
@@ -241,7 +309,7 @@ final class PickerController: NSObject, NSTableViewDataSource, NSTableViewDelega
         switch filterSeg.selectedSegment {
         case 1: return "working"
         case 2: return "permission"
-        case 3: return "stale"
+        case 3: return "recent"
         case 4: return "idle"
         default: return nil
         }
@@ -357,7 +425,7 @@ final class PickerController: NSObject, NSTableViewDataSource, NSTableViewDelega
     private func rank(_ s: String) -> Int {
         switch s {
         case "permission": return 0
-        case "stale": return 1        // idle >30m — surface for attention
+        case "recent": return 1       // stopped < 30 min ago — surface for attention
         case "working": return 2
         case "error": return 3
         default: return 4             // idle
@@ -550,7 +618,7 @@ final class StatusPanel: NSViewController {
 
     private let workLabel = StatusPanel.countLabel()
     private let permLabel = StatusPanel.countLabel()
-    private let staleLabel = StatusPanel.countLabel()
+    private let recentLabel = StatusPanel.countLabel()
     private let idleLabel = StatusPanel.countLabel()
     private let totalLabel = NSTextField(labelWithString: "0 panes")
     private let slider = NSSlider()
@@ -621,7 +689,7 @@ final class StatusPanel: NSViewController {
         let counts = NSStackView(views: [
             countGroup(statusColor("working"), workLabel, "working"),
             countGroup(statusColor("permission"), permLabel, "perm"),
-            countGroup(statusColor("stale"), staleLabel, "idle 30m+"),
+            countGroup(statusColor("recent"), recentLabel, "recent"),
             countGroup(statusColor("idle"), idleLabel, "idle"),
         ])
         counts.distribution = .fillEqually; counts.alignment = .top
@@ -696,10 +764,10 @@ final class StatusPanel: NSViewController {
     @objc private func tapClose() { onCloseAll?() }
     @objc private func tapQuit() { onQuit?() }
 
-    func setCounts(working: Int, pending: Int, stale: Int, idle: Int, total: Int) {
+    func setCounts(working: Int, pending: Int, recent: Int, idle: Int, total: Int) {
         workLabel.stringValue = "\(working)"
         permLabel.stringValue = "\(pending)"
-        staleLabel.stringValue = "\(stale)"
+        recentLabel.stringValue = "\(recent)"
         idleLabel.stringValue = "\(idle)"
         totalLabel.stringValue = "\(total) panes"
     }
@@ -728,27 +796,32 @@ final class StatusPanel: NSViewController {
         guard cap > 0 else { return 0 }
         return min(999, Int((cost / cap * 100).rounded()))
     }
-    private func utilPct(_ u: Double) -> Int { min(999, Int((u <= 1.0 ? u * 100 : u).rounded())) }
+    private func utilPct(_ u: Double) -> Int { min(999, Int(u.rounded())) }
 
-    // Prefers real subscription utilization (from Claude's /usage) when available;
+    // Prefers real subscription utilization (from /api/limits) when available;
     // otherwise falls back to spend as a % of the configured cap.
-    private func usageRow(_ name: String, _ u: UsageWindow, _ caps: UsageCaps, _ real: AccountLimits?) -> NSView {
+    private func usageRow(_ name: String, _ u: UsageWindow?, _ caps: UsageCaps?, _ real: AccountLimits?, source: String = "Claude", icons: [NSView] = []) -> NSView {
         let n = NSTextField(labelWithString: name)
         n.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let p5: Int, pw: Int, tip: String
         if let real = real {
             p5 = utilPct(real.five_hour.utilization); pw = utilPct(real.seven_day.utilization)
-            tip = "live from Claude · 5h \(p5)% · week \(pw)%"
-        } else {
+            tip = "live from \(source) · 5h \(p5)% · week \(pw)%"
+        } else if let u = u, let caps = caps {
             p5 = pct(u.window5h, caps.window5h); pw = pct(u.week, caps.week)
             tip = "estimate · 5h \(fmtMoney(u.window5h)) of \(fmtMoney(caps.window5h))  ·  week \(fmtMoney(u.week)) of \(fmtMoney(caps.week))"
+        } else {
+            p5 = 0; pw = 0; tip = ""
         }
         let v = NSTextField(labelWithString: "\(p5)%  ·  \(pw)%")
         v.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         v.alignment = .right
         v.textColor = (p5 >= 90 || pw >= 90) ? statusColor("permission") : .labelColor
         v.setContentHuggingPriority(.required, for: .horizontal)
-        let top = NSStackView(views: [n, NSView(), v])
+        let left = NSStackView(views: icons + [n])
+        left.spacing = 4
+        left.alignment = .centerY
+        let top = NSStackView(views: [left, NSView(), v])
         top.alignment = .centerY
 
         // reset-times subline (only when we have live data)
@@ -778,8 +851,15 @@ final class StatusPanel: NSViewController {
 
     func setUsage(_ u: Usage, _ limits: Limits?) {
         usageBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        usageBox.addArrangedSubview(usageRow("Personal", u.personal, u.caps, limits?.personal))
-        if let w = u.work { usageBox.addArrangedSubview(usageRow("Work", w, u.workCaps ?? u.caps, limits?.work)) }
+        let homeSym = NSImage(systemSymbolName: "house", accessibilityDescription: "Personal")
+        let workSym = NSImage(systemSymbolName: "briefcase", accessibilityDescription: "Work")
+        let personalIcons = [makeIconView(claudeMark(13)), makeIconView(homeSym, size: 12, tint: .secondaryLabelColor)].compactMap { $0 }
+        let workIcons = [makeIconView(claudeMark(13)), makeIconView(workSym, size: 12, tint: .secondaryLabelColor)].compactMap { $0 }
+        let agIcons = [makeIconView(antigravityMark(13))].compactMap { $0 }
+
+        usageBox.addArrangedSubview(usageRow("Personal", u.personal, u.caps, limits?.personal, icons: personalIcons))
+        if let w = u.work { usageBox.addArrangedSubview(usageRow("Work", w, u.workCaps ?? u.caps, limits?.work, icons: workIcons)) }
+        if let g = limits?.gemini { usageBox.addArrangedSubview(usageRow("Antigravity", nil, nil, g, source: "Google Antigravity", icons: agIcons)) }
     }
 
     // Split each account's weekly utilization across its repos by spend share:
@@ -1083,16 +1163,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func refreshPopoverCounts() {
-        var idle = 0, working = 0, pending = 0, stale = 0
+        var idle = 0, working = 0, pending = 0, recent = 0
         for (_, s) in statusByTarget {
             switch s {
             case "working": working += 1
             case "permission": pending += 1
-            case "stale": stale += 1
+            case "recent": recent += 1
             default: idle += 1
             }
         }
-        statusPanel.setCounts(working: working, pending: pending, stale: stale, idle: idle, total: statusByTarget.count)
+        statusPanel.setCounts(working: working, pending: pending, recent: recent, idle: idle, total: statusByTarget.count)
     }
 
     func setPipAlpha(_ v: CGFloat) {
@@ -1117,26 +1197,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         healthMisses = 0
-        var idle = 0, working = 0, pending = 0, stale = 0
+        var idle = 0, working = 0, pending = 0, recent = 0
         var map: [String: String] = [:]
         for p in s.panes {
             map[p.target] = p.status
             switch p.status {
             case "working":    working += 1
             case "permission": pending += 1
-            case "stale":      stale += 1
+            case "recent":     recent += 1
             default:           idle += 1
             }
         }
         statusByTarget = map
 
         // menubar: icon only; counts live in the tooltip + floating button badges
-        statusItem.button?.toolTip = "\(s.total) panes · \(working) working · \(pending) permission · \(stale) idle 30m+ · \(idle) idle"
+        statusItem.button?.toolTip = "\(s.total) panes · \(working) working · \(pending) permission · \(recent) recent · \(idle) idle"
 
-        buttonWindow.buttonView.setStatus(idle: idle, working: working, pending: pending, stale: stale)
+        buttonWindow.buttonView.setStatus(idle: idle, working: working, pending: pending, recent: recent)
         picker.refreshStatuses(map)
         if popover.isShown {
-            statusPanel.setCounts(working: working, pending: pending, stale: stale, idle: idle, total: s.panes.count)
+            statusPanel.setCounts(working: working, pending: pending, recent: recent, idle: idle, total: s.panes.count)
             fetchStats()
         }
     }
@@ -1148,14 +1228,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     @objc func quit() { NSApp.terminate(nil) }
 
-    // Open every working / waiting-for-answer (permission or idle-30m) pane at once,
+    // Open every working / waiting (permission) / recently stopped pane at once,
     // then tile them side-by-side (no overlap), like the claude-wall web grid.
     @objc func openActive() {
         guard let url = URL(string: "\(WALL)/api/panes") else { return }
         URLSession.shared.dataTask(with: url) { data, _, _ in
             let panes = (data.flatMap { try? JSONDecoder().decode([Pane].self, from: $0) }) ?? []
             DispatchQueue.main.async {
-                let wanted: Set<String> = ["working", "permission", "stale"]
+                let wanted: Set<String> = ["working", "permission", "recent"]
                 let active = panes.filter { wanted.contains(self.statusByTarget[$0.target] ?? "idle") }
                 for p in active {
                     self.openPip(target: p.target, title: p.dirName.isEmpty ? p.session : p.dirName, tile: false)

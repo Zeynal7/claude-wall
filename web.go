@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,19 +30,103 @@ import (
 var staticFiles embed.FS
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin:     func(r *http.Request) bool { return true },
-	ReadBufferSize:  4096,
-	WriteBufferSize: 16384,
+	CheckOrigin: originAllowed, // guard.go
+	// Deflate for the phone over Tailscale (terminal frames shrink 5-10x);
+	// handlePaneWS turns it off again for local clients.
+	EnableCompression: true,
+	ReadBufferSize:    4096,
+	WriteBufferSize:   16384,
 }
 
 var hub *captureHub
 var hooks *hookStore
 var feed *feedStore
 
-// idle-duration tracking for the "stale" (idle >= 30m) status in /api/summary
+// idle-duration tracking for the "recent" status in /api/summary: an agent that
+// worked and stopped less than recentWindow ago. Every client (web, mobile, the
+// Mac app's button, menu bar and panel, push badges) reads this one rule.
+const recentWindow = 30 * time.Minute
+
+// summaryStatus is the status /api/summary reports for a pane: an idle agent that
+// worked and stopped less than recentWindow ago is "recent"; after that it is idle.
+func summaryStatus(status string, worked bool, idleSince, now time.Time) string {
+	if status == "idle" && worked && !idleSince.IsZero() && now.Sub(idleSince) < recentWindow {
+		return "recent"
+	}
+	return status
+}
+
 var idleMu sync.Mutex
 var idleSince = map[string]time.Time{}
 var everWorked = map[string]bool{}
+
+// The trackers are saved to disk, so a server restart (every rebuild) does not
+// turn the agents that stopped a few minutes ago into plain idle ones.
+type stopState struct {
+	Worked    []string         `json:"worked"`
+	IdleSince map[string]int64 `json:"idleSince"`
+}
+
+var stopStateOnce sync.Once
+var stopSaveMu sync.Mutex
+var lastStopSave string
+
+func stopStatePath() string { return filepath.Join(fleetLogDir(), "stop-state.json") }
+
+func loadStopState() {
+	b, err := os.ReadFile(stopStatePath())
+	if err != nil {
+		return
+	}
+	var st stopState
+	if err := json.Unmarshal(b, &st); err != nil {
+		moveAside(stopStatePath(), err)
+		return
+	}
+	idleMu.Lock()
+	for _, t := range st.Worked {
+		everWorked[t] = true
+	}
+	for t, sec := range st.IdleSince {
+		idleSince[t] = time.Unix(sec, 0)
+	}
+	idleMu.Unlock()
+	lastStopSave = string(b)
+}
+
+// snapshotStopState copies the trackers. Call it with idleMu held.
+func snapshotStopState() stopState {
+	st := stopState{IdleSince: make(map[string]int64, len(idleSince))}
+	for t := range everWorked {
+		st.Worked = append(st.Worked, t)
+	}
+	sort.Strings(st.Worked)
+	for t, since := range idleSince {
+		st.IdleSince[t] = since.Unix()
+	}
+	return st
+}
+
+// saveStopState writes the snapshot when it changed. Call it without idleMu held.
+func saveStopState(st stopState) {
+	b, err := json.Marshal(st)
+	if err != nil {
+		return
+	}
+	stopSaveMu.Lock()
+	defer stopSaveMu.Unlock()
+	if string(b) == lastStopSave {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(stopStatePath()), 0o700); err != nil {
+		return
+	}
+	if err := writeFileAtomic(stopStatePath(), b, 0o600); err != nil {
+		log.Printf("[summary] save stop state: %v", err)
+		return
+	}
+	lastStopSave = string(b)
+}
 
 var publicMode bool
 
@@ -156,13 +241,6 @@ func runWeb(port int) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		// Add pane dimensions
-		for i := range current {
-			cols := tmuxDisplayTarget(current[i].Target, "#{pane_width}", "0")
-			rows := tmuxDisplayTarget(current[i].Target, "#{pane_height}", "0")
-			current[i].Cols = cols
-			current[i].Rows = rows
-		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-cache")
 		json.NewEncoder(w).Encode(current)
@@ -185,7 +263,7 @@ func runWeb(port int) {
 			Total   int          `json:"total"`
 			Working int          `json:"working"`
 			Pending int          `json:"pending"`
-			Stale   int          `json:"stale"`
+			Recent  int          `json:"recent"` // stopped working less than 30 min ago
 			Panes   []paneStatus `json:"panes"`
 		}{Panes: []paneStatus{}}
 		var snap map[string]string
@@ -206,7 +284,7 @@ func runWeb(port int) {
 				status = snap[p.Target] // live status (matches dashboard) when pane is being captured
 			}
 			if status == "" && hooks != nil {
-				if hs := hooks.getStateForPane(p.Target, p.Dir); hs != nil && hs.Status != "" {
+				if hs := hooks.getStateForPane(p.Target, p.Dir); hs.current() && hs.Status != "" {
 					status = hs.Status
 					if activities[p.Target] == "" && hs.Activity != "" {
 						activities[p.Target] = hs.Activity // tool label; spinner label added below
@@ -248,6 +326,7 @@ func runWeb(port int) {
 			}
 		}
 		now := time.Now()
+		stopStateOnce.Do(loadStopState)
 		idleMu.Lock()
 		present := make(map[string]bool, len(panes))
 		for _, p := range panes {
@@ -259,7 +338,7 @@ func runWeb(port int) {
 
 			// Track idle duration by observing status over time (works for every
 			// pane, hook or not). Only panes seen working (or with a hook working
-			// timestamp) can go "stale", so never-active idle panes don't flag.
+			// timestamp) can be "recent", so never-active idle panes don't flag.
 			switch status {
 			case "working":
 				everWorked[p.Target] = true
@@ -277,24 +356,18 @@ func runWeb(port int) {
 				}
 			}
 
-			// promote to "stale" when idle >= 30 min and it had worked before
-			if status == "idle" && everWorked[p.Target] {
-				since := idleSince[p.Target]
-				if !since.IsZero() && now.Sub(since) >= 30*time.Minute {
-					status = "stale"
-				}
-			}
+			status = summaryStatus(status, everWorked[p.Target], idleSince[p.Target], now)
 
 			switch status {
 			case "working":
 				out.Working++
-			case "stale":
-				out.Stale++
+			case "recent":
+				out.Recent++
 			}
 			// surface when an agent that had been working went idle, so the UI
 			// can sort the most-recently-stopped panes to the top of the rest
 			var stoppedAt int64
-			if everWorked[p.Target] && (status == "idle" || status == "stale") {
+			if everWorked[p.Target] && (status == "idle" || status == "recent") {
 				if s := idleSince[p.Target]; !s.IsZero() {
 					stoppedAt = s.Unix()
 				}
@@ -305,18 +378,23 @@ func runWeb(port int) {
 			}
 			out.Panes = append(out.Panes, paneStatus{Target: p.Target, DirName: p.DirName, Status: status, Activity: activity, StoppedAt: stoppedAt})
 		}
-		// prune trackers for panes that no longer exist
-		for t := range idleSince {
-			if !present[t] {
-				delete(idleSince, t)
+		// prune trackers for panes that no longer exist (not on an empty list:
+		// a failed tmux query must not wipe the saved state)
+		if len(panes) > 0 {
+			for t := range idleSince {
+				if !present[t] {
+					delete(idleSince, t)
+				}
+			}
+			for t := range everWorked {
+				if !present[t] {
+					delete(everWorked, t)
+				}
 			}
 		}
-		for t := range everWorked {
-			if !present[t] {
-				delete(everWorked, t)
-			}
-		}
+		stopSnap := snapshotStopState()
 		idleMu.Unlock()
+		saveStopState(stopSnap)
 		out.Total = len(panes)
 		if feed != nil {
 			out.Pending = len(feed.getPending())
@@ -376,15 +454,24 @@ func runWeb(port int) {
 		}
 	}()
 
-	// Hook events from Claude Code instances
+	// Hook events from Claude Code instances (and the OpenCode / Pi plugins)
 	http.HandleFunc("/api/hooks/event", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			http.Error(w, "POST only", 405)
 			return
 		}
+		// Hooks come from Claude Code on this Mac, never over the network.
+		if remoteClient(r) {
+			http.Error(w, "hooks are local only", 403)
+			return
+		}
 		var event hookEvent
 		if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
 			http.Error(w, err.Error(), 400)
+			return
+		}
+		if !cleanHookEvent(&event) {
+			http.Error(w, "bad session_id", 400)
 			return
 		}
 		event.ReceivedAt = time.Now()
@@ -417,16 +504,26 @@ func runWeb(port int) {
 		}
 
 		hooks.processEvent(event)
+		// A plugin heartbeat only keeps a long step from going stale: no feed
+		// entry, no webhook, no status push.
+		if event.EventName == "Heartbeat" {
+			w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
 		feed.add(buildFeedEntry(event))
 
-		// Fire webhooks for matching events (in background, debounced)
-		if whEvent, whMsg := mapEventToWebhook(event); whEvent != "" {
-			go webhooks.sendWebhook(whEvent, whMsg)
-			// Structured per-session push to bridge receivers (no debounce).
-			go webhooks.sendBridge(event, whEvent)
-			// Telegram interactive: send buttons for permissions
-			go tgBot.handleHookEvent(event, whEvent, whMsg)
-		}
+		// Fire webhooks for matching events (in background, debounced). The
+		// agent waits for this response, so build the message (git, transcript
+		// tail) off the request path.
+		go func() {
+			if whEvent, whMsg := mapEventToWebhook(event); whEvent != "" {
+				go webhooks.sendWebhook(whEvent, whMsg)
+				// Structured per-session push to bridge receivers (no debounce).
+				go webhooks.sendBridge(event, whEvent)
+				// Telegram interactive: send buttons for permissions
+				go tgBot.handleHookEvent(event, whEvent, whMsg)
+			}
+		}()
 
 		// Track costs — only on Stop events (reading full transcript is expensive)
 		if (event.EventName == "Stop" || event.EventName == "StopFailure") && event.TranscriptPath != "" {
@@ -478,9 +575,8 @@ func runWeb(port int) {
 
 	// Send text to a pane (used by Chrome extension, CLI, etc.)
 	http.HandleFunc("/api/send/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		// No CORS headers: the extension has host_permissions, and a web page
+		// must not type into terminals.
 		if r.Method == "OPTIONS" {
 			return
 		}
@@ -719,6 +815,11 @@ func runWeb(port int) {
 	http.HandleFunc("/api/sysstats", handleSysStats)
 	http.HandleFunc("/api/version", handleVersion)
 	http.HandleFunc("/api/redeploy", handleRedeploy)
+	http.HandleFunc("/api/lock", handleLock)
+	http.HandleFunc("/api/camera", handleCameraList)
+	http.HandleFunc("/api/camera/snap", handleCameraSnap)
+	http.HandleFunc("/api/camera/photo", handleCameraPhoto)
+	http.HandleFunc("/api/camera/delete", handleCameraDelete)
 	http.HandleFunc("/api/drive", handleDriveList)
 	http.HandleFunc("/api/drive/file", handleDriveDownload)
 	http.HandleFunc("/api/drive/upload", handleDriveUpload)
@@ -791,6 +892,7 @@ func runWeb(port int) {
 		fmt.Println("▸ Auth enabled (--token)")
 		handler = authMiddleware(http.DefaultServeMux)
 	}
+	handler = originGuard(handler)
 	fmt.Printf("▸ Dashboard at http://%s\n", addr)
 
 	srv := &http.Server{Handler: handler}
@@ -814,16 +916,26 @@ func runWeb(port int) {
 
 func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimPrefix(r.URL.Path, "/ws/")
-	if target == "" {
-		http.Error(w, "missing pane target", 400)
+	if !validTarget(target) {
+		http.Error(w, "bad pane target", 400)
 		return
 	}
+	remote := remoteClient(r)
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
+	if !remote {
+		conn.EnableWriteCompression(false) // loopback: CPU for nothing
+	}
+	// A deadline on each write: a phone that left the network without
+	// closing kept this writer (and the hub capture) blocked for minutes.
+	write := func(msg []byte) error {
+		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return conn.WriteMessage(websocket.TextMessage, msg)
+	}
 
 	// Set reasonable deadlines
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
@@ -860,6 +972,7 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 			}
 			switch input.Type {
 			case "input":
+				hub.touch(target)
 				if len(input.Data) > 0 {
 					hexes := make([]string, len(input.Data))
 					for i, b := range []byte(input.Data) {
@@ -891,15 +1004,15 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 	// Send scrollback history on connect (limited to last 2000 lines to prevent memory bloat)
 	lastHistory := ""
 	captureHistory := func() {
-		// Full-screen TUI agents (Claude/Codex) run on the alternate screen, so
+		// Full-screen TUI agents (Claude, Codex, OpenCode, Pi) run on the alternate screen, so
 		// tmux scrollback holds the SHELL behind them, not the agent transcript.
 		// Showing that stale shell above the live screen is misleading and causes
 		// a gap during streaming — skip it (and clear any stale block on the client).
-		if alt, e := exec.Command("tmux", "display-message", "-t", target, "-p", "#{alternate_on}").Output(); e == nil && strings.TrimSpace(string(alt)) == "1" {
+		if paneFormat(target, "#{alternate_on}") == "1" {
 			if lastHistory != "" {
 				lastHistory = ""
 				msg, _ := json.Marshal(map[string]string{"type": "history", "data": ""})
-				conn.WriteMessage(websocket.TextMessage, msg)
+				write(msg)
 			}
 			return
 		}
@@ -920,7 +1033,7 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 			"type": "history",
 			"data": strings.Join(rawLines, "\n"),
 		})
-		conn.WriteMessage(websocket.TextMessage, msg)
+		write(msg)
 	}
 	captureHistory()
 
@@ -939,26 +1052,45 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 		joined := strings.Join(lines, "\n")
 		st, _ := parseTerminalStatus(joined)
 		msg, _ := json.Marshal(map[string]string{"type": "content", "data": joined, "status": st})
-		conn.WriteMessage(websocket.TextMessage, msg)
+		write(msg)
 	}
 
 	// Tell the client whether this pane is a full-screen (alternate-screen) TUI,
 	// so it only forwards scroll gestures to the app for those (never a plain shell).
-	getAlt := func() string {
-		if o, e := exec.Command("tmux", "display-message", "-t", target, "-p", "#{alternate_on}").Output(); e == nil {
-			return strings.TrimSpace(string(o))
-		}
-		return ""
-	}
+	getAlt := func() string { return paneFormat(target, "#{alternate_on}") } // no fork in control mode
 	lastAlt := getAlt()
 	sendAlt := func() {
 		msg, _ := json.Marshal(map[string]string{"type": "alt", "data": lastAlt})
-		conn.WriteMessage(websocket.TextMessage, msg)
+		write(msg)
 	}
 	sendAlt()
 
 	pingTicker := time.NewTicker(30 * time.Second)
 	defer pingTicker.Stop()
+
+	// A remote client (the phone) gets at most one frame per remoteFrameGap;
+	// a working pane changes more often, and the newest frame wins. While the
+	// phone types, frames go out at once.
+	var pendingFull, pendingStatus []byte
+	var lastFull time.Time
+	flush := time.NewTimer(time.Hour)
+	flush.Stop()
+	defer flush.Stop()
+	sendFull := func(msg []byte) error {
+		lastFull = time.Now()
+		if err := write(msg); err != nil {
+			return err
+		}
+		// While a phone types, each new frame carries the cursor, so a pane
+		// wider than the screen can scroll sideways to keep the caret in view.
+		if time.Now().UnixNano() < atomic.LoadInt64(&cursorUntil) {
+			if c := paneFormat(target, "#{cursor_x} #{cursor_y} #{cursor_flag} #{pane_width}"); c != "" {
+				msg, _ := json.Marshal(map[string]string{"type": "cursor", "data": c})
+				return write(msg)
+			}
+		}
+		return nil
+	}
 
 	// Periodically refresh scrollback history to fill the gap between
 	// the initial snapshot and the live visible area
@@ -987,6 +1119,20 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 				sendAlt()
 			}
 
+		case <-flush.C:
+			if m := pendingFull; m != nil {
+				pendingFull = nil
+				if sendFull(m) != nil {
+					return
+				}
+			}
+			if m := pendingStatus; m != nil {
+				pendingStatus = nil
+				if write(m) != nil {
+					return
+				}
+			}
+
 		case update, ok := <-updates:
 			if !ok {
 				return
@@ -994,18 +1140,28 @@ func handlePaneWS(w http.ResponseWriter, r *http.Request) {
 			if update.Full {
 				atomic.StoreInt32(&contentChanged, 1)
 			}
-			if conn.WriteMessage(websocket.TextMessage, update.Msg) != nil {
-				return
-			}
-			// While a phone types, each new frame carries the cursor, so a pane
-			// wider than the screen can scroll sideways to keep the caret in view.
-			if update.Full && time.Now().UnixNano() < atomic.LoadInt64(&cursorUntil) {
-				if c, e := exec.Command("tmux", "display-message", "-p", "-t", target, "#{cursor_x} #{cursor_y} #{cursor_flag} #{pane_width}").Output(); e == nil {
-					msg, _ := json.Marshal(map[string]string{"type": "cursor", "data": strings.TrimSpace(string(c))})
-					if conn.WriteMessage(websocket.TextMessage, msg) != nil {
-						return
+			typing := time.Now().UnixNano() < atomic.LoadInt64(&cursorUntil)
+			if remote && !typing {
+				if update.Full {
+					if wait := remoteFrameGap - time.Since(lastFull); wait > 0 || pendingFull != nil {
+						if pendingFull == nil {
+							flush.Reset(wait)
+						}
+						pendingFull, pendingStatus = update.Msg, nil // the newest frame wins
+						continue
 					}
+				} else if pendingFull != nil {
+					pendingStatus = update.Msg // goes out after the pending frame
+					continue
 				}
+			}
+			pendingFull, pendingStatus = nil, nil
+			if update.Full {
+				if sendFull(update.Msg) != nil {
+					return
+				}
+			} else if write(update.Msg) != nil {
+				return
 			}
 		}
 	}
@@ -1132,6 +1288,23 @@ func findFilesByName(name string) []string {
 }
 
 // resolveTmuxPane maps a tmux pane ID (%NNN) to a pane target (Session:W.P)
+// remoteFrameGap is the minimum time between frames to a remote client.
+const remoteFrameGap = 125 * time.Millisecond
+
+// remoteClient reports whether a request came over the network (tailscale
+// serve proxies from loopback but adds forwarding headers).
+func remoteClient(r *http.Request) bool {
+	if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Tailscale-User-Login") != "" {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
 func resolveTmuxPane(paneID string) string {
 	out, err := tmuxOutput("list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}")
 	if err != nil {
