@@ -188,6 +188,7 @@ func runWeb(port int) {
 	secrets.load()
 	initFinance()
 	initFleetLog() // central per-project logbook fed by agent runs
+	restoreFits()  // windows phones held when the wall last stopped
 	go hub.run()
 	sched.load()
 	go sched.run()
